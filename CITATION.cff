@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use agreemint, please cite it as below."
+title: "agreemint: inter-annotator agreement for structured annotation"
+type: software
+version: 0.1.0
+date-released: 2026-11-01
+license: MIT
+repository-code: "https://github.com/DS4AI-UPB/agreemint"
+keywords:
+  - inter-annotator agreement
+  - annotation
+  - aspect-based sentiment analysis
+  - krippendorff alpha
+  - cohen kappa
+authors:
+  - family-names: Mocanu
+    given-names: Ana-Maria Luisa
+  - family-names: Truică
+    given-names: Ciprian-Octavian
+  - family-names: Apostol
+    given-names: Elena-Simona

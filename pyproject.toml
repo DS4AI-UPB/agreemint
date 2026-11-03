@@ -1,0 +1,65 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agreemint"
+version = "0.1.0"
+description = "Inter-annotator agreement for structured annotation (spans, relations, tuples, ABSA) from any file format, with audit reports and figures."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Ana-Maria Luisa Mocanu" },
+    { name = "Ciprian-Octavian Truică" },
+    { name = "Elena-Simona Apostol" },
+]
+keywords = [
+    "inter-annotator agreement", "annotation", "cohen kappa", "krippendorff alpha", "fleiss kappa",
+    "aspect-based sentiment analysis", "absa", "ner", "relation extraction", "nlp",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+    "Topic :: Text Processing :: Linguistic",
+]
+dependencies = ["numpy>=1.23"]
+
+[project.optional-dependencies]
+plot = ["matplotlib>=3.6"]
+pandas = ["pandas>=1.5"]
+excel = ["pandas>=1.5", "openpyxl>=3.0"]
+parquet = ["pandas>=1.5", "pyarrow>=10"]
+xml = ["defusedxml>=0.7"]
+all = ["matplotlib>=3.6", "pandas>=1.5", "openpyxl>=3.0", "pyarrow>=10", "defusedxml>=0.7"]
+dev = [
+    "pytest>=7",
+    "pytest-cov",
+    "matplotlib>=3.6",
+    "pandas>=1.5",
+    "scikit-learn>=1.2",
+    "statsmodels>=0.14",
+    "krippendorff>=0.6",
+    "openpyxl>=3.0",
+    "pyarrow>=10",
+    "defusedxml>=0.7",
+]
+
+[project.urls]
+Homepage = "https://github.com/DS4AI-UPB/agreemint"
+Issues = "https://github.com/DS4AI-UPB/agreemint/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "src/agreemint"]
+addopts = "--doctest-modules"
