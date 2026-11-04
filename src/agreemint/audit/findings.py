@@ -1,0 +1,201 @@
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+from ..utils import NAN, is_missing, nanmean
+from .markup import escape, number
+
+__all__ = ["findings", "kappa_band"]
+
+INFO, WARN = "info", "warn"
+BANDS = [(0.2, "slight"), (0.4, "fair"), (0.6, "moderate"), (0.8, "substantial"), (1.0001, "almost perfect")]
+ALPHA_RELIABLE, ALPHA_TENTATIVE = 0.8, 0.667
+GAP, DRIFT, WEAK_ANNOTATOR = 0.1, 0.15, 0.15
+PARADOX_OBSERVED, PARADOX_KAPPA = 0.85, 0.5
+SMALL_SAMPLE, SHOWN_SMALL = 30, 6
+MIN_BLOCKS, MIN_ANNOTATORS = 3, 3
+
+
+def kappa_band(k: float) -> str:
+    if is_missing(k):
+        return "undefined"
+    if k < 0:
+        return "poor"
+    return next((name for hi, name in BANDS if k <= hi), "almost perfect")
+
+
+def _defined(*values) -> bool:
+    return all(not is_missing(v) for v in values)
+
+
+@dataclass
+class _Context:
+    ag: object
+    report: object
+    against: dict | None
+    threshold: float | None
+
+    @property
+    def mean(self):
+        return self.report.mean
+
+    @property
+    def scheme(self):
+        return self.ag.scheme
+
+
+def _headline(c: _Context):
+    score = c.mean.get("score", NAN)
+    if c.scheme.headline == "cohen_kappa":
+        return [(INFO, f"Mean Cohen's kappa over annotator pairs is {number(score)} "
+                       f"({kappa_band(score)} on the Landis & Koch scale, a convention rather than a "
+                       f"quality standard).")]
+    return [(INFO, f"Mean pairwise F1 is {number(score)}. Kappa is not reported as the headline because "
+                   f"this task has no true negatives (units come only from what someone marked).")]
+
+
+def _alpha(c: _Context):
+    alpha = c.report.dataset.get("krippendorff_alpha")
+    if not _defined(alpha):
+        return []
+    verdict = ("reliable for most purposes" if alpha >= ALPHA_RELIABLE else
+               "acceptable only for tentative conclusions" if alpha >= ALPHA_TENTATIVE else "below 0.667")
+    return [(INFO if alpha >= ALPHA_TENTATIVE else WARN,
+             f"Krippendorff's alpha across all annotators is {number(alpha)}: {verdict} by Krippendorff's "
+             f"(2004) guideline of 0.8, with 0.667 as the lowest acceptable limit.")]
+
+
+def _detection_or_labelling(c: _Context):
+    det, lab = c.mean.get("detection_f1"), c.mean.get("label_agreement_matched")
+    if not _defined(det, lab):
+        return []
+    if det < lab - GAP:
+        return [(WARN, f"Disagreement is mostly about <b>which units to mark</b> (detection F1 {number(det)}) "
+                       f"rather than how to label them (label agreement on units both marked {number(lab)}). "
+                       f"Guidelines on what counts as a unit would help most.")]
+    if lab < det - GAP:
+        return [(WARN, f"Annotators find the same units (detection F1 {number(det)}) but <b>label them "
+                       f"differently</b> (label agreement on matched units {number(lab)}). See the confusion "
+                       f"matrix for the labels involved.")]
+    return [(INFO, f"Detection (F1 {number(det)}) and labelling (agreement on matched units {number(lab)}) "
+                   f"contribute about equally to disagreement.")]
+
+
+def _boundaries(c: _Context):
+    lenient, exact = c.mean.get("lenient_f1"), c.mean.get("exact_f1")
+    if lenient is None or exact is None or math.isnan(lenient) or not lenient - exact > GAP:
+        return []
+    return [(WARN, f"Lenient F1 ({number(lenient)}) is well above exact F1 ({number(exact)}): many spans "
+                   f"overlap but have <b>different boundaries</b>. Boundary rules (articles, adjectives, "
+                   f"punctuation) are worth fixing in the guidelines.")]
+
+
+def _kappa_paradox(c: _Context):
+    observed, kappa = c.mean.get("observed_agreement"), c.mean.get("cohen_kappa")
+    if not _defined(observed, kappa) or observed < PARADOX_OBSERVED or kappa > PARADOX_KAPPA:
+        return []
+    return [(WARN, f"Observed agreement is high ({number(observed)}) but kappa is low ({number(kappa)}): one label "
+                   f"dominates (the 'kappa paradox'). Gwet's AC1 ({number(c.mean.get('gwet_ac1'))}) is less "
+                   f"sensitive to this.")]
+
+
+def _weakest_field(c: _Context):
+    fields = {k: v for k, v in c.mean.get("element_f1", {}).items() if not math.isnan(v)}
+    if len(fields) < 2:
+        return []
+    worst = min(fields, key=fields.get)
+    others = ", ".join(f"{escape(k)} {number(v)}" for k, v in fields.items() if k != worst)
+    return [(INFO, f"Of the fields, <b>{escape(worst)}</b> agrees least (F1 {number(fields[worst])}); {others}.")]
+
+
+def _annotator_means(c: _Context) -> dict:
+    means = {}
+    for name in c.ag.annotators:
+        means[name] = nanmean(m["score"] for (a, b), m in c.report.pairs.items() if name in (a, b))
+    return {n: v for n, v in means.items() if not math.isnan(v)}
+
+
+def _weak_annotator(c: _Context):
+    if len(c.ag.annotators) < MIN_ANNOTATORS:
+        return []
+    means = _annotator_means(c)
+    if len(means) < MIN_ANNOTATORS:
+        return []
+    low = min(means, key=means.get)
+    rest = nanmean(v for n, v in means.items() if n != low)
+    if rest - means[low] <= WEAK_ANNOTATOR:
+        return []
+    return [(WARN, f"Annotator <b>{escape(low)}</b> agrees less with the others (mean score {number(means[low])} "
+                   f"vs {number(rest)} among the rest). Check their disagreements below before "
+                   f"blaming the guidelines.")]
+
+
+def _small_samples(c: _Context):
+    small = [f"{escape(a)}–{escape(b)} ({m['n_items']})" for (a, b), m in c.report.pairs.items()
+             if m["n_items"] < SMALL_SAMPLE]
+    if not small:
+        return []
+    more = " …" if len(small) > SHOWN_SMALL else ""
+    return [(WARN, "Few shared items for " + ", ".join(small[:SHOWN_SMALL]) + more
+             + ": the intervals will be wide; treat these scores as rough.")]
+
+
+def _incomplete_items(c: _Context):
+    n_items, n_all = len(c.ag.items), c.report.dataset.get("items_all_annotators", 0)
+    if len(c.ag.annotators) <= 2 or n_all >= n_items:
+        return []
+    return [(INFO, f"{n_all} of {n_items} items were finished by every annotator; Fleiss' kappa uses only "
+                   f"those, Krippendorff's alpha uses every item at least two finished.")]
+
+
+def _open_set_kappa(c: _Context):
+    s = c.scheme
+    if s.label is None or s.closed or s.single:
+        return []
+    return [(INFO, "Kappa here runs over the units either annotator marked (unmarked = 'None'). With no "
+                   "'both said None' cases, every missed unit lowers it; read it together with detection F1 "
+                   "and label agreement on matched units.")]
+
+
+def _reference_threshold(c: _Context):
+    if not c.against or c.threshold is None:
+        return []
+    failing = [n for n, m in c.against.items() if m.get("passes") is False]
+    if not failing:
+        return [(INFO, f"Every annotator reaches the threshold of {c.threshold:g} against the reference.")]
+    names = ", ".join(f"<b>{escape(n)}</b> ({number(c.against[n]['score'])})" for n in failing)
+    return [(WARN, f"Below the threshold of {c.threshold:g} against the reference: {names}.")]
+
+
+def _trend(name, scores):
+    first, last = scores[0], scores[-1]
+    if last - first > DRIFT:
+        return (INFO, f"{escape(name)} improves over time ({number(first)} in the first block, "
+                      f"{number(last)} in the last).")
+    if first - last > DRIFT:
+        return (WARN, f"{escape(name)} drifts away from the reference ({number(first)} in the first block, "
+                      f"{number(last)} in the last): fatigue or a changed reading of the guidelines.")
+    return None
+
+
+def _reference_trends(c: _Context):
+    if not c.against:
+        return []
+    out = []
+    for name, m in c.against.items():
+        scores = [b["score"] for b in m.get("blocks", []) if not math.isnan(b["score"])]
+        trend = _trend(name, scores) if len(scores) >= MIN_BLOCKS else None
+        if trend:
+            out.append(trend)
+    return out
+
+
+CHECKS = (_headline, _alpha, _detection_or_labelling, _boundaries, _kappa_paradox, _weakest_field,
+          _weak_annotator, _small_samples, _incomplete_items, _open_set_kappa, _reference_threshold,
+          _reference_trends)
+
+
+def findings(ag, report=None, against=None, threshold=None) -> list[tuple[str, str]]:
+    context = _Context(ag, report or ag.report(bootstrap=0), against, threshold)
+    return [finding for check in CHECKS for finding in check(context)]
