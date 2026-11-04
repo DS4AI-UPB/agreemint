@@ -1,0 +1,216 @@
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from pathlib import Path
+
+from .. import errors
+from .values import to_flag
+
+__all__ = ["read_conll", "read_brat", "bio_to_spans", "parse_compact", "COMPACT_TASKS"]
+
+COMPACT_TASKS = ("acsa", "clause", "atsa", "aste")
+COMPACT_EMPTY = ("nan", "none", "[]")
+SPAN_PATTERN = re.compile(r"[\s:]*(.*?)\s*\[\s*(-?\d+)\s*,\s*(-?\d+)\s*\]")
+CLAUSE_PATTERN = re.compile(r"\{(.*)\}\s*$", re.S)
+SENTENCE_ID = re.compile(r"#\s*(?:sent_id|id|doc_id)\s*[=:]\s*(.+)")
+TAG = re.compile(r"^(?:O|[BIESLU]-.+)$", re.I)
+DEFAULT_CONLL_COLUMNS = (0, -1)
+SINGLE_TOKEN = ("S", "U")
+LAST_TOKEN = ("E", "L")
+BEGIN = ("B",) + SINGLE_TOKEN
+
+
+class _Sentences:
+    def __init__(self):
+        self.out = {}
+        self.seen = {}
+        self._reset()
+
+    def _reset(self):
+        self.tokens, self.tags, self.sentence_id = [], [], None
+
+    def add(self, token, tag):
+        self.tokens.append(token)
+        self.tags.append(tag)
+
+    def flush(self):
+        if self.tokens:
+            self.out[self._key()] = bio_to_spans(self.tokens, self.tags)
+        self._reset()
+
+    def _key(self) -> str:
+        if self.sentence_id is not None:
+            if self.sentence_id in self.out:
+                raise errors.duplicate_sentence_id(self.sentence_id)
+            return self.sentence_id
+        text = " ".join(self.tokens)
+        self.seen[text] = self.seen.get(text, 0) + 1
+        return text if self.seen[text] == 1 else f"{text} #{self.seen[text]}"
+
+
+def _columns(line: str) -> list[str]:
+    return line.split("\t") if "\t" in line else line.split()
+
+
+def _is_comment(line: str, columns: list[str], tag_column: int, sentences: _Sentences) -> bool:
+    if not line.startswith("#") or sentences.tokens:
+        return False
+    try:
+        return len(columns) < 2 or not TAG.match(columns[tag_column])
+    except IndexError:
+        return True
+
+
+def read_conll(path, tags) -> dict:
+    token_column, tag_column = tags if tags is not None else DEFAULT_CONLL_COLUMNS
+    sentences = _Sentences()
+    with open(path, encoding="utf-8-sig") as fh:
+        for line in fh:
+            line = line.rstrip("\n")
+            columns = _columns(line)
+            if not line.strip():
+                sentences.flush()
+            elif _is_comment(line, columns, tag_column, sentences):
+                m = SENTENCE_ID.match(line)
+                if m:
+                    sentences.sentence_id = m.group(1).strip()
+            elif not line.startswith("-DOCSTART-"):
+                sentences.add(columns[token_column], columns[tag_column])
+    sentences.flush()
+    return sentences.out
+
+
+def _brat_entity(line: str):
+    entity_id, info, text = (line.split("\t") + ["", ""])[:3]
+    kind, _, offsets = info.partition(" ")
+    pieces = [tuple(map(int, p.split())) for p in offsets.split(";") if p.strip()]
+    if not pieces:
+        raise errors.bad_brat_line(line)
+    return entity_id, ((text, pieces[0][0], pieces[-1][1]), kind)
+
+
+def _brat_relation(line: str):
+    _, info = line.split("\t")[:2]
+    relation, *arguments = info.split()
+    roles = dict(a.split(":", 1) for a in arguments)
+    return relation, roles.get("Arg1"), roles.get("Arg2")
+
+
+def _brat_document(path: Path, relations: bool) -> list:
+    entities, links = {}, []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("T"):
+            entity_id, entity = _brat_entity(line)
+            entities[entity_id] = entity
+        elif line.startswith("R"):
+            links.append(_brat_relation(line))
+    if not relations:
+        return list(entities.values())
+    return [(entities[h][0], entities[h][1], r, entities[t][0], entities[t][1]) for r, h, t in links
+            if h in entities and t in entities]
+
+
+def read_brat(directory, scheme) -> dict:
+    relations = scheme is not None and "relation" in scheme.fields
+    files = sorted(Path(directory).glob("*.ann"))
+    if not files:
+        raise errors.no_ann_files(directory)
+    return {f.stem: _brat_document(f, relations) for f in files}
+
+
+def _token_starts(tokens: Sequence[str]) -> list[int]:
+    starts, position = [], 0
+    for token in tokens:
+        starts.append(position)
+        position += len(token) + 1
+    return starts
+
+
+def _split_tag(tag) -> tuple[str, str]:
+    tag = str(tag)
+    prefix, _, kind = tag.partition("-") if "-" in tag else (tag, "", "")
+    return prefix.upper(), kind
+
+
+def bio_to_spans(tokens: Sequence[str], tags: Sequence[str], *, char_offsets: bool = True) -> list[tuple]:
+    if len(tokens) != len(tags):
+        raise errors.tokens_tags_mismatch(len(tokens), len(tags))
+    starts = _token_starts(tokens)
+    spans, current = [], None
+
+    def close():
+        if current is not None:
+            i, j, kind = current
+            text = " ".join(tokens[i:j + 1])
+            start, end = (starts[i], starts[j] + len(tokens[j])) if char_offsets else (i, j + 1)
+            spans.append(((text, start, end), kind))
+        return None
+
+    for k, tag in enumerate(tags):
+        prefix, kind = _split_tag(tag)
+        if prefix == "O" or not kind:
+            current = close()
+            continue
+        if prefix in BEGIN or current is None or current[2] != kind:
+            current = close()
+            current = [k, k, kind]
+        else:
+            current[1] = k
+        if prefix in SINGLE_TOKEN or prefix in LAST_TOKEN:
+            current = close()
+    close()
+    return spans
+
+
+def _category_entries(task: str, s: str) -> list[str]:
+    if task == "acsa":
+        return s.split(";")
+    entries = []
+    for segment in s.split("||"):
+        m = CLAUSE_PATTERN.search(segment)
+        if m:
+            entries.extend(m.group(1).split(";"))
+    return entries
+
+
+def _entries(entries) -> list[str]:
+    return [e.strip() for e in entries if e.strip()]
+
+
+def _category_tuples(task: str, entries) -> list[tuple]:
+    out = []
+    for entry in _entries(entries):
+        parts = [p.strip() for p in entry.split(":")]
+        if len(parts) < 2 or not parts[0] or not parts[1]:
+            raise errors.unreadable_compact_entry(task, entry)
+        implicit = to_flag(parts[2]) if len(parts) > 2 and parts[2] else None
+        out.append((parts[0], parts[1], implicit))
+    return out
+
+
+def _span_tuples(task: str, s: str) -> list[tuple]:
+    needed = 1 if task == "atsa" else 2
+    out = []
+    for entry in _entries(s.split(";")):
+        identity, _, label = entry.rpartition(":")
+        spans = [(t, int(a), int(b)) for t, a, b in SPAN_PATTERN.findall(identity)]
+        if len(spans) != needed or not label.strip():
+            raise errors.unreadable_compact_entry(task, entry)
+        out.append((*spans, label.strip()))
+    return out
+
+
+def parse_compact(task: str, s: str | None) -> list[tuple]:
+    task = task.lower()
+    if task not in COMPACT_TASKS:
+        raise errors.unknown_name("compact-format task", task, COMPACT_TASKS)
+    s = "" if s is None else str(s).strip()
+    if not s or s.lower() in COMPACT_EMPTY:
+        return []
+    if task in ("acsa", "clause"):
+        return _category_tuples(task, _category_entries(task, s))
+    return _span_tuples(task, s)
+
+
+parse_acat = parse_compact

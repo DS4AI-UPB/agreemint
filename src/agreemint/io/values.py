@@ -1,0 +1,46 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+import numpy as np
+
+from .. import errors
+from ..utils import is_nan, to_flag
+
+__all__ = ["MISSING", "clean", "to_offset", "to_flag", "is_empty_unit"]
+
+MISSING = object()
+
+
+def _unwrap_scalar(v):
+    try:
+        return v.item()
+    except (TypeError, ValueError):
+        return v
+
+
+def clean(v):
+    if v is None or is_nan(v):
+        return None
+    if isinstance(v, str):
+        return v.strip() or None
+    if isinstance(v, np.ndarray):
+        return [clean(x) for x in v.tolist()]
+    if hasattr(v, "item") and not isinstance(v, (list, dict)):
+        v = _unwrap_scalar(v)
+        return None if is_nan(v) else v
+    return v
+
+
+def to_offset(v, field: str) -> int | None:
+    v = clean(v)
+    if v is None:
+        return None
+    try:
+        return int(float(v))
+    except (TypeError, ValueError):
+        raise errors.offset_not_number(field, v) from None
+
+
+def is_empty_unit(u) -> bool:
+    return isinstance(u, Mapping) and all(v is None for v in u.values())

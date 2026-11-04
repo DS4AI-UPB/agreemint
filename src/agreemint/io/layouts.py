@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from pathlib import Path
+
+from .. import errors
+from ..utils import first_present
+from .cells import CellReader
+from .collect import Collector, cell_annotation, units_annotation
+from .extract import Extractor
+from .formats import bio_to_spans, read_brat, read_conll
+from .paths import describe_keys, get, get_list, guess, has, lists_units
+from .records import format_of, frame_records, read_records
+from .values import clean
+
+__all__ = ["read_source"]
+
+ITEM_GUESSES = ("id", "item", "item_id", "sentence_id", "sent_id", "doc_id", "document_id", "sid", "@id", "text")
+ANNOTATOR_GUESSES = ("annotator", "annotator_id", "coder", "rater", "user", "username", "_annotator_id",
+                     "completed_by")
+CANCELLED_KEYS = ("was_cancelled", "cancelled")
+USER_KEYS = ("email", "id", "username")
+
+
+def _file_name(path: str) -> str:
+    return Path(path).name if os.path.isdir(path) else Path(path).stem
+
+
+def _is_cancelled(block) -> bool:
+    return isinstance(block, Mapping) and any(block.get(k) for k in CANCELLED_KEYS)
+
+
+def _annotator_value(v):
+    if isinstance(v, Mapping):
+        return first_present(v, USER_KEYS)
+    return v
+
+
+class _RecordsReader:
+    def __init__(self, records: list, src, name, file_name, scheme, opts: dict, collector: Collector):
+        self.records, self.scheme, self.opts, self.collector = records, scheme, opts, collector
+        self.location = f" in {src}" if isinstance(src, str) else ""
+        self.default_name = name or file_name
+        self.name = name
+        self.first = records[0]
+        self.item_path = self._item_path()
+        self.single = bool(scheme is not None and scheme.single)
+        self.cell = CellReader(opts["parse"], opts["sep"], scheme)
+        self.extract = self._extractor()
+        self.annotator_path = None
+
+    def _item_path(self):
+        path = guess(self.first, ITEM_GUESSES, "item", self.opts["item"])
+        if path is None:
+            raise errors.unknown_item_field(self.location, describe_keys(self.first))
+        return path
+
+    def _extractor(self) -> Extractor:
+        opts = self.opts
+        if opts["fields"] is None and (opts["units"] is not None or opts["annotator_columns"] is not None):
+            return Extractor.raw(self.scheme, opts["recode"], opts["text"])
+        return Extractor(self.scheme, opts["fields"], opts["recode"], opts["text"])
+
+    def _item(self, record):
+        item = clean(get(record, self.item_path))
+        if item is None:
+            raise errors.record_without_item(self.item_path, self.location)
+        return item
+
+    def read(self) -> None:
+        if self.opts["annotator_columns"] is not None:
+            self._read_wide()
+            return
+        self.annotator_path = self._annotator_path()
+        for record in self.records:
+            self._read_record(record, self._item(record))
+
+    def _annotator_columns(self) -> dict:
+        columns = self.opts["annotator_columns"]
+        columns = dict(columns) if isinstance(columns, Mapping) else {str(c): c for c in columns}
+        absent = [c for c in columns.values() if not has(self.first, c)]
+        if absent:
+            raise errors.columns_not_found(absent, self.location, describe_keys(self.first))
+        return columns
+
+    def _read_wide(self) -> None:
+        columns = self._annotator_columns()
+        for record in self.records:
+            item = self._item(record)
+            for annotator, column in columns.items():
+                annotation = cell_annotation(clean(get(record, column)), self.single, self.cell, self.extract, record)
+                self.collector.add(annotator, item, annotation, self.single)
+
+    def _annotator_path(self):
+        path, grouped = self.opts["annotator"], self.opts["group"] is not None
+        if path is None and not grouped and self.name is None:
+            return guess(self.first, ANNOTATOR_GUESSES, "annotator", None)
+        if path is not None and not grouped:
+            guess(self.first, (), "annotator", path)
+        return path
+
+    def _who(self, obj) -> str:
+        if self.annotator_path is None:
+            if self.default_name is None:
+                raise errors.unknown_annotator_field()
+            return self.default_name
+        annotator = _annotator_value(clean(get(obj, self.annotator_path)))
+        if annotator is None:
+            raise errors.record_without_annotator(self.annotator_path)
+        return str(annotator)
+
+    def _read_record(self, record, item) -> None:
+        tags = self.opts["tags"]
+        if tags is not None and not isinstance(tags[0], int):
+            self._read_tags(record, item, tags)
+        elif self.opts["group"] is not None:
+            self._read_grouped(record, item)
+        elif self.opts["units"] is not None:
+            self._read_nested(record, item, record)
+        else:
+            self._read_long(record, item)
+
+    def _read_tags(self, record, item, tags) -> None:
+        tokens, labels = get(record, tags[0]), get(record, tags[1])
+        if tokens is None or labels is None:
+            raise errors.tags_not_found(tags, self.location)
+        self.collector.add(self._who(record), item, bio_to_spans(tokens, labels))
+
+    def _read_grouped(self, record, item) -> None:
+        for block in get_list(record, self.opts["group"], lambda v: None) or []:
+            if not _is_cancelled(block):
+                self._read_nested(block, item, record)
+
+    def _read_nested(self, holder, item, record) -> None:
+        path = self.opts["units"]
+        if path is not None and not lists_units(holder, path):
+            self.collector.bucket(self._who(holder))
+            return
+        units = get_list(holder, path, self.cell) if path is not None else [holder]
+        annotation = units_annotation(units, self.single, self.extract, record)
+        self.collector.add(self._who(holder), item, annotation, self.single)
+
+    def _read_long(self, record, item) -> None:
+        unit = self.extract(record, record)
+        annotator = self._who(record)
+        if self.single:
+            value = unit[self.scheme.fields[0]] if isinstance(unit, Mapping) else unit
+            self.collector.add(annotator, item, value, self.single)
+        else:
+            self.collector.add_unit(annotator, item, unit)
+
+
+def _records(src, opts) -> list:
+    if isinstance(src, str):
+        return read_records(src, format=opts["format"], record=opts["record"], sheet=opts["sheet"])
+    if hasattr(src, "to_dict"):
+        return frame_records(src)
+    return list(src)
+
+
+def read_source(src, name, scheme, opts: dict, collector: Collector) -> None:
+    file_name = None
+    if isinstance(src, str):
+        file_name = _file_name(src)
+        fmt = format_of(src, opts["format"])
+        if fmt == "brat":
+            collector.add_all(name or file_name, read_brat(src, scheme))
+            return
+        if fmt == "conll":
+            collector.add_all(name or file_name, read_conll(src, opts["tags"]))
+            return
+    records = _records(src, opts)
+    if opts["where"] is not None:
+        records = [r for r in records if opts["where"](r)]
+    if records:
+        _RecordsReader(records, src, name, file_name, scheme, opts, collector).read()
