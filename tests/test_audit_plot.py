@@ -1,0 +1,91 @@
+import random
+
+import pytest
+
+import agreemint as am
+from agreemint.audit import findings, kappa_band
+
+
+def _boundary_data(n=40, seed=0):
+    """B writes 'the pizza' where A writes 'pizza': spans overlap, boundaries differ."""
+    rng = random.Random(seed)
+    a, b = {}, {}
+    for i in range(n):
+        pol = rng.choice(["positive", "negative"])
+        a[i] = [(("pizza", 4, 9), pol)]
+        b[i] = [(("the pizza", 0, 9), pol)] if rng.random() < 0.6 else [(("pizza", 4, 9), pol)]
+    return {"A": a, "B": b}
+
+
+def test_kappa_band():
+    assert kappa_band(-0.1) == "poor"
+    assert kappa_band(0.5) == "moderate"
+    assert kappa_band(0.95) == "almost perfect"
+    assert kappa_band(float("nan")) == "undefined"
+
+
+def test_findings_flag_boundaries_and_detection():
+    ag = am.Agreement(_boundary_data(), am.atsa(), bootstrap=0)
+    text = " ".join(t for _, t in findings(ag))
+    assert "different boundaries" in text
+    assert "which units to mark" in text
+
+
+def test_findings_flag_kappa_paradox():
+    a = {i: "neg" if i == 0 else "pos" for i in range(40)}
+    b = {i: "neg" if i == 1 else "pos" for i in range(40)}
+    text = " ".join(t for _, t in findings(am.Agreement({"A": a, "B": b}, bootstrap=0)))
+    assert "kappa paradox" in text
+
+
+def test_findings_flag_weak_annotator_and_drift():
+    ref = {i: "x" if i % 2 else "y" for i in range(60)}
+    good = dict(ref)
+    good2 = {i: v if i % 10 else ("x" if v == "y" else "y") for i, v in ref.items()}
+    noisy = {i: (v if i < 20 else ("x" if v == "y" else "y")) for i, v in ref.items()}
+    ag = am.Agreement({"ref": ref, "good": good, "good2": good2, "noisy": noisy}, bootstrap=0)
+    against = ag.against("ref", block_size=20, threshold=0.6)
+    text = " ".join(t for _, t in findings(ag, against=against, threshold=0.6))
+    assert "<b>noisy</b> agrees less" in text
+    assert "drifts away" in text
+    assert "Below the threshold" in text
+
+
+def test_audit_html(tmp_path):
+    data = _boundary_data()
+    data["C"] = {i: v for i, v in data["A"].items() if i % 4}
+    ag = am.Agreement(data, am.atsa(), bootstrap=100)
+    path = tmp_path / "audit.html"
+    written = ag.audit(path, reference="A", block_size=10, threshold=0.6, title="Pilot <round>")
+    assert written == path                                # with a path: returns the path, not the page
+    html = path.read_text(encoding="utf-8")
+    for section in ("Findings", "Annotator pairs", "Where annotators agree", "Label confusion",
+                    "Against the reference", "Disagreements to adjudicate", "How these numbers were computed"):
+        assert section in html, section
+    assert "Pilot &lt;round&gt;" in html                 # titles are escaped
+    assert "<title>" in html and "prefers-color-scheme:dark" in html
+
+
+def test_audit_single_label_two_annotators():
+    ag = am.Agreement({"A": {i: "x" if i % 3 else "y" for i in range(12)},
+                       "B": {i: "x" if i % 4 else "y" for i in range(12)}})
+    html = ag.audit()
+    assert "Label confusion" in html and "Where annotators agree" not in html
+
+
+def test_plots():
+    matplotlib = pytest.importorskip("matplotlib")
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    from agreemint import plot
+    data = _boundary_data()
+    data["C"] = data["A"]
+    ag = am.Agreement(data, am.atsa(), bootstrap=0)
+    for ax in (plot.pairwise(ag), plot.pairwise(ag, "detection_f1"), plot.confusion(ag),
+               plot.confusion(ag, "A", "B", matched=True, normalize=True), plot.elements(ag),
+               plot.blocks(ag, "A", 10, threshold=0.6)):
+        assert ax.get_title(loc="left")
+        plt.close(ax.figure)
+    with pytest.raises(ValueError):
+        plot.elements(am.Agreement({"A": {0: "x"}, "B": {0: "x"}}))

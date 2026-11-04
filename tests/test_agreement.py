@@ -1,0 +1,232 @@
+import json
+import math
+from pathlib import Path
+
+import pytest
+
+import agreemint as am
+
+DATA = Path(__file__).parent / "data"
+
+# Two annotators on one ASTE sentence: one shared triplet, one with a different sentiment, one extra.
+A_ASTE = [(("burgers", 4, 11), ("top-notch", 17, 26), "positive"), (("fries", 32, 37), ("ok", 43, 45), "neutral")]
+B_ASTE = [(("burgers", 4, 11), ("top-notch", 17, 26), "positive"), (("fries", 32, 37), ("ok", 43, 45), "negative"),
+          (("cost", 60, 64), ("arm", 75, 78), "negative")]
+
+
+def test_aste_hand_worked():
+    m = am.Agreement({"A": {0: A_ASTE}, "B": {0: B_ASTE}}, am.aste(), bootstrap=0).pair("A", "B")
+    # union of 3 units, labels (pos,pos) (neu,neg) (None,neg): po = 1/3, pe = 1/9 -> kappa = 0.25
+    assert m.cohen_kappa == pytest.approx(0.25)
+    assert m.score == m.cohen_kappa and m.score_metric == "cohen_kappa"
+    assert m.detection_f1 == pytest.approx(2 * 2 / 5)
+    assert m.exact_f1 == pytest.approx(2 * 1 / 5)
+    assert m.label_agreement_matched == pytest.approx(0.5)
+    assert m.element_f1 == pytest.approx({"aspect": 0.8, "opinion": 0.8, "polarity": 0.5})
+    assert m.item_agreement == 0.0
+    assert m.units_a == 2 and m.units_b == 3
+
+
+def test_identical_annotations_score_one():
+    data = {"A": {0: A_ASTE, 1: []}, "B": {0: list(A_ASTE), 1: []}}
+    m = am.Agreement(data, am.aste(), bootstrap=0).pair("A", "B")
+    for k in ("cohen_kappa", "detection_f1", "exact_f1", "lenient_f1", "item_agreement", "label_agreement_matched"):
+        assert m[k] == pytest.approx(1.0), k
+
+
+def test_closed_set_gives_true_negatives():
+    cats = ["food", "service", "price", "ambience"]
+    data = {"A": {0: [("food", "positive")]}, "B": {0: [("food", "positive"), ("price", "negative")]}}
+    closed = am.Agreement(data, am.acsa(cats), bootstrap=0)
+    opened = am.Agreement(data, am.acsa(), bootstrap=0)
+    assert closed.cohen() == pytest.approx(5 / 9)       # po 3/4, pe 7/16
+    assert opened.cohen() == pytest.approx(1 / 3)       # po 1/2, pe 1/4
+
+
+def test_presence_task_headline_is_f1():
+    data = {"A": {0: ["pizza", "service"]}, "B": {0: ["pizza"]}}
+    ag = am.Agreement(data, am.ate(), bootstrap=0)
+    m = ag.pair("A", "B")
+    assert m.score_metric == "f1" and m.score == pytest.approx(2 / 3)
+    assert "cohen_kappa" not in m
+    with pytest.raises(ValueError):
+        ag.cohen()
+
+
+def test_lenient_matching_is_optimal_not_greedy():
+    # A: [0,10) and [8,12); B: [9,11) and [0,5). Greedy pairs B1 with A1 and strands B2.
+    data = {"A": {0: [(0, 10), (8, 12)]}, "B": {0: [(9, 11), (0, 5)]}}
+    m = am.Agreement(data, am.ate(), bootstrap=0).pair("A", "B")
+    assert m.detection_f1 == 0.0
+    assert m.lenient_f1 == pytest.approx(1.0)
+
+
+def test_only_shared_items_are_compared_and_none_means_not_done():
+    data = {"A": {1: "x", 2: "y", 3: "x", 4: None}, "B": {1: "x", 2: "y", 4: "x"}}
+    ag = am.Agreement(data, bootstrap=0)
+    assert ag.pair("A", "B").n_items == 2
+    assert ag.items == [1, 2, 3, 4]
+
+
+def test_empty_everywhere_is_degenerate():
+    data = {"A": {0: [], 1: []}, "B": {0: [], 1: []}}
+    assert math.isnan(am.Agreement(data, am.ate(), bootstrap=0).score())
+    assert am.Agreement(data, am.ate(), degenerate="one", bootstrap=0).score() == 1.0
+
+
+def test_three_annotators_light_alpha_fleiss():
+    data = {"A": {i: v for i, v in enumerate("aabbcab")},
+            "B": {i: v for i, v in enumerate("abbbcaa")},
+            "C": {i: v for i, v in enumerate("aabbcbb")}}
+    ag = am.Agreement(data, bootstrap=0)
+    pairs = [am.cohen_kappa([data[x][i] for i in range(7)], [data[y][i] for i in range(7)])
+             for x, y in (("A", "B"), ("A", "C"), ("B", "C"))]
+    assert ag.cohen() == pytest.approx(sum(pairs) / 3)                       # Light's kappa
+    units = [[data[a][i] for a in "ABC"] for i in range(7)]
+    assert ag.alpha() == pytest.approx(am.krippendorff_alpha(units))
+    assert ag.fleiss() == pytest.approx(am.fleiss_kappa(units))
+    assert ag.cohen("A", "B") == pytest.approx(pairs[0])
+    with pytest.raises(ValueError):
+        ag.cohen("A")
+
+
+def test_alpha_with_missing_items_uses_pairable_ones():
+    data = {"A": {1: "x", 2: "y", 3: "x"}, "B": {1: "x", 2: "x"}, "C": {3: "y", 4: "x"}}
+    ag = am.Agreement(data, bootstrap=0)
+    assert ag.alpha() == pytest.approx(am.krippendorff_alpha([["x", "x"], ["y", "x"], ["x", "y"]]))
+    assert math.isnan(ag.fleiss())                     # no item done by everyone
+
+
+def test_ordinal_labels():
+    sk = pytest.importorskip("sklearn.metrics")
+    order = ["bad", "ok", "good", "great"]
+    a = ["bad", "ok", "good", "great", "ok", "good", "bad", "great"]
+    b = ["ok", "ok", "great", "great", "bad", "good", "bad", "good"]
+    ag = am.Agreement({"A": dict(enumerate(a)), "B": dict(enumerate(b))}, am.labels(order=order), bootstrap=0)
+    assert ag.weighted_kappa() == pytest.approx(sk.cohen_kappa_score(a, b, labels=order, weights="quadratic"))
+    assert ag.weighted_kappa(weights="linear") == pytest.approx(
+        sk.cohen_kappa_score(a, b, labels=order, weights="linear"))
+    assert ag.alpha() == pytest.approx(am.krippendorff_alpha(zip(a, b), level="ordinal", order=order))
+    _, labels = ag.confusion()
+    assert labels == order
+
+
+def test_relations_end_to_end():
+    a = [{"head": "coffee", "head_category": "drink", "relation": "content-container", "tail": "cup",
+          "tail_category": "container"}]
+    b = [("cup", "container", "content-container", "coffee", "drink")]      # reversed direction
+    m = am.Agreement({"A": {0: a}, "B": {0: b}}, am.relations(), bootstrap=0).pair("A", "B")
+    assert m.detection_f1 == 1.0
+    assert m.label_agreement_matched == 0.0
+    assert m.label_agreement_ignoring_direction == 1.0
+    assert m.head_type_agreement == 1.0 and m.tail_type_agreement == 1.0
+
+
+def test_span_comparison_mode():
+    # every span has text -> compared by text
+    ag = am.Agreement({"A": {0: [("pizza", 4, 9)]}, "B": {0: ["Pizza"]}}, am.ate(), bootstrap=0)
+    assert ag.span_modes == {"aspect": "text"} and ag.f1() == 1.0
+    # offsets on one side, text only on the other: nothing to compare them by
+    with pytest.raises(ValueError, match="offsets"):
+        am.Agreement({"A": {0: [(4, 9)]}, "B": {0: ["pizza"]}}, am.ate())
+    # every span has offsets -> offsets win (same text elsewhere is a different unit)
+    ag = am.Agreement({"A": {0: [("pizza", 4, 9)]}, "B": {0: [("pizza", 30, 35)]}}, am.ate(), bootstrap=0)
+    assert ag.span_modes == {"aspect": "offsets"} and ag.f1() == 0.0
+
+
+def test_bad_input_messages():
+    with pytest.raises(ValueError, match="annotator 'A', item 0"):
+        am.Agreement({"A": {0: ["only-one-field"]}}, am.aste())
+    with pytest.raises(ValueError, match="twice"):
+        am.Agreement([("A", 0, "x"), ("A", 0, "y")])
+    with pytest.raises(ValueError, match="unknown scheme"):
+        am.Agreement({}, "nope")
+
+
+def test_from_long_and_triples():
+    recs = [{"annotator": "A", "item": 1, "annotation": "x"}, {"annotator": "B", "item": 1, "annotation": "x"},
+            {"annotator": "A", "item": 2, "annotation": "y"}, {"annotator": "B", "item": 2, "annotation": "x"}]
+    ag = am.Agreement.from_long(recs, bootstrap=0)
+    assert ag.observed() == 0.5
+    assert am.Agreement([(r["annotator"], r["item"], r["annotation"]) for r in recs], bootstrap=0).observed() == 0.5
+
+
+def test_against_blocks_and_threshold():
+    ref = {i: "x" if i % 2 else "y" for i in range(40)}
+    good = dict(ref)
+    drift = {i: (v if i < 20 else ("x" if v == "y" else "y")) for i, v in ref.items()}
+    ag = am.Agreement({"ref": ref, "good": good, "drift": drift}, bootstrap=0)
+    res = ag.against("ref", block_size=10, threshold=0.6)
+    assert res["good"].passes is True and res["drift"].passes is False
+    assert [b["score"] for b in res["drift"].blocks] == pytest.approx([1, 1, -1, -1])
+    assert res["drift"].blocks[0]["range"] == (1, 10)
+
+
+def test_disagreements_and_confusion():
+    ag = am.Agreement({"A": {0: A_ASTE}, "B": {0: B_ASTE}}, am.aste(), bootstrap=0)
+    (d,) = ag.disagreements("A", "B")
+    assert d["only_B"] == ["cost[60,64], arm[75,78]"]
+    assert d["label_differs"] == ["fries[32,37], ok[43,45]"]
+    mat, labels = ag.confusion("A", "B")
+    assert mat.sum() == 3 and None in labels
+
+
+def test_terminal_friendly_output():
+    ag = am.Agreement({"A": {0: A_ASTE, 1: A_ASTE}, "B": {0: B_ASTE, 1: A_ASTE}}, am.aste(), bootstrap=20)
+    assert type(ag.alpha()) is float and type(ag.cohen()) is float
+    text = repr(ag.pair("A", "B"))
+    assert text.startswith("Metrics\n") and "\n  cohen_kappa " in text and "95% CI" in text
+    same_unit = am.Agreement({"A": {0: [("Pizza", "positive")]}, "B": {0: [("pizza", "negative")]}}, am.atsa())
+    (d,) = same_unit.disagreements("A", "B")                # matched by identity, not by display text
+    assert d["only_A"] == d["only_B"] == [] and d["label_differs"] == ["Pizza"]
+
+
+def test_bootstrap_interval_is_reproducible():
+    data = {"A": {i: "x" if i % 3 else "y" for i in range(30)}, "B": {i: "x" if i % 4 else "y" for i in range(30)}}
+    m1 = am.Agreement(data, bootstrap=300).pair("A", "B")
+    m2 = am.Agreement(data, bootstrap=300).pair("A", "B")
+    assert m1.score_ci == m2.score_ci
+    lo, hi = m1.score_ci
+    assert lo <= m1.score <= hi
+
+
+def test_report_outputs():
+    ag = am.Agreement({"A": {0: A_ASTE, 1: []}, "B": {0: B_ASTE, 1: []}, "C": {0: A_ASTE}}, am.aste(), bootstrap=50)
+    rep = ag.report()
+    assert set(rep.pairs) == {("A", "B"), ("A", "C"), ("B", "C")}
+    assert "element_f1" in rep.mean and "krippendorff_alpha" in rep.dataset
+    text = str(rep)
+    assert "A vs B" in text and "headline" in text
+    d = rep.to_dict()
+    assert d["scheme"] == "aste" and "A vs B" in d["pairs"]
+    pd = pytest.importorskip("pandas")
+    df = rep.to_frame()
+    assert isinstance(df, pd.DataFrame) and len(df) == 3 and "element_f1.aspect" in df.columns
+
+
+# ---------------------------------------------------------------------- regression against ACAT
+REFERENCE = json.loads((DATA / "acat_reference.json").read_text())
+NAMES = {"cohen_kappa": "cohen_kappa", "observed_agreement": "observed_agreement", "macro_f1": "macro_f1",
+         "detection_f1": "detection_f1", "exact_match_f1": "exact_f1", "krippendorff_alpha": "krippendorff_alpha",
+         "label_kappa_on_matched": "label_kappa_matched", "class_agreement_on_matched": "label_agreement_matched",
+         "item_exact_agreement": "item_agreement", "lenient_span_f1": "lenient_f1",
+         "implicit_agreement": "implicit_agreement"}
+
+
+@pytest.mark.parametrize("case", REFERENCE["cases"], ids=lambda c: c["task"])
+def test_matches_acat(case):
+    """agreemint reproduces the metrics of the ACAT annotation tool it was extracted from."""
+    task = case["task"]
+    scheme = am.acsa(REFERENCE["categories"]) if task == "acsa" else getattr(am, task)()
+    parse = lambda s: am.io.parse_acat(task, s)
+    data = {"A": {i: parse(s) for i, s in enumerate(case["a"])}, "B": {i: parse(s) for i, s in enumerate(case["b"])}}
+    m = am.Agreement(data, scheme, degenerate="one", bootstrap=1000).pair("A", "B")
+    exp = case["expected"]
+    for old, new in NAMES.items():
+        if old in exp:
+            got = m[new]
+            if math.isnan(got) and old in ("cohen_kappa", "label_kappa_on_matched"):
+                got = 0.0      # ACAT reported an undefined kappa as 0
+            assert got == pytest.approx(exp[old], abs=1e-12), old
+    if "score_ci_low" in exp:
+        assert m.score_ci == pytest.approx((exp["score_ci_low"], exp["score_ci_high"]), abs=1e-12)

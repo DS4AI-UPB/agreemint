@@ -1,0 +1,118 @@
+import pytest
+
+import agreemint as am
+from agreemint.schemes import PRESENT, Span, to_span
+
+
+@pytest.mark.parametrize("value,expected", [
+    ("pizza", Span("pizza")),
+    ("  NULL ", None),
+    ("", None),
+    (None, None),
+    ((4, 9), Span(None, 4, 9)),
+    (("pizza", 4, 9), Span("pizza", 4, 9)),
+    ({"term": "burgers", "from": 4, "to": 11}, Span("burgers", 4, 11)),
+    ({"text": "x", "start": -1, "end": -1}, Span("x")),
+    ({"text": "null", "start": -1, "end": -1}, None),
+])
+def test_to_span(value, expected):
+    assert to_span(value) == expected
+
+
+@pytest.mark.parametrize("bad", [(9, 4), {"start": 3}, 5, ("a", "b")])
+def test_to_span_rejects(bad):
+    with pytest.raises(ValueError):
+        to_span(bad)
+
+
+def test_span_keys_and_overlap():
+    s = Span("The  Pizza", 0, 9)
+    assert s.key("text") == "the pizza"
+    assert s.key("text", case_sensitive=True) == "The Pizza"
+    assert s.key("offsets") == (0, 9)
+    assert s.overlaps(Span("pizza", 4, 9), "offsets")
+    assert not s.overlaps(Span("x", 9, 12), "offsets")
+    assert s.overlaps(Span("pizza"), "text")
+    with pytest.raises(ValueError):
+        Span("pizza").key("offsets")
+
+
+def test_identity_defaults_and_headline():
+    s = am.aste()
+    assert s.identity == ("aspect", "opinion") and s.label == "polarity"
+    assert s.headline == "cohen_kappa"
+    assert am.ate().headline == "f1"
+    assert am.acd(["food"]).headline == "cohen_kappa"      # closed set: kappa has true negatives
+    assert am.acsa().attributes == ("implicit",)
+
+
+def test_scheme_validation():
+    with pytest.raises(ValueError):
+        am.Scheme(fields=("a", "b"), label="c")
+    with pytest.raises(ValueError):
+        am.Scheme(fields=("a", "b"), label="b", identity=("a", "b"))
+    with pytest.raises(ValueError):
+        am.Scheme(fields=("a",), label="a", level="ordinal")
+    with pytest.raises(ValueError):
+        am.acsa(categories=[("food", "extra")])
+
+
+def test_rows_forms():
+    s = am.aste()
+    rows = s.rows([("pizza", "great", "positive"), {"aspect": "wine", "opinion": "dry", "sentiment": "neg"}])
+    assert rows[0] == {"aspect": "pizza", "opinion": "great", "polarity": "positive"}
+    assert rows[1]["polarity"] == "neg"                      # "sentiment" alias
+    assert am.atsa().rows([("pizza",)]) == [{"aspect": "pizza", "polarity": None}]   # padded
+    with pytest.raises(ValueError):
+        s.rows([("a", "b", "c", "d")])
+    with pytest.raises(ValueError):
+        s.rows(["pizza"])                                    # bare value for a multi-field scheme
+    # single-field schemes: a dict without the field name is the value itself (a span)
+    assert am.ate().rows([{"term": "fries"}]) == [{"aspect": {"term": "fries"}}]
+    with pytest.raises(ValueError):
+        am.labels().rows(["a", "b"])
+
+
+def test_units_merge_labels_and_case():
+    s = am.acsa()
+    rows = [s.normalize(r) for r in s.rows([("Food", "Positive"), ("food", "negative", True)])]
+    item = s.units(rows, {})
+    unit = item.units[("food",)]
+    assert unit.classes == {"positive", "negative"}
+    assert unit.cls == "negative|positive"                 # both labels kept, not overwritten
+    assert unit.attributes["implicit"] == {False, True}
+
+
+def test_relation_direction():
+    s = am.relations()
+    norm = lambda ann: [s.normalize(r) for r in s.rows(ann)]
+    fwd = s.units(norm([("coffee", "drink", "content-container", "cup", "container")]), {"head": "text", "tail": "text"})
+    rev = s.units(norm([("cup", "container", "content-container", "coffee", "drink")]), {"head": "text", "tail": "text"})
+    (k1, u1), = fwd.units.items()
+    (k2, u2), = rev.units.items()
+    assert k1 == k2 == ("coffee", "cup")                    # unordered pair
+    assert u1.cls == "content-container:fwd" and u2.cls == "content-container:rev"
+    assert u1.attributes == u2.attributes                   # types follow the arguments
+    und = am.relations(directed=False).units(norm([("cup", "container", "content-container", "coffee", "drink")]),
+                                             {"head": "text", "tail": "text"})
+    assert next(iter(und.units.values())).cls == "content-container"
+    oth = am.relations(undirected_labels=["other"])
+    u = oth.units([oth.normalize(r) for r in oth.rows([("b", None, "other", "a", None)])], {"head": "text", "tail": "text"})
+    assert next(iter(u.units.values())).cls == "other"
+
+
+def test_presence_and_unlabeled():
+    s = am.ate()
+    u = s.units([s.normalize(r) for r in s.rows(["pizza"])], {"aspect": "text"})
+    assert next(iter(u.units.values())).cls == PRESENT
+    s = am.atsa()
+    u = s.units([s.normalize(r) for r in s.rows([("pizza", None)])], {"aspect": "text"})
+    assert next(iter(u.units.values())).cls == "<unlabeled>"
+
+
+def test_with_and_repr_and_presets():
+    s = am.acsa().with_(universe=["food", "price"])
+    assert s.closed and len(s.universe) == 2
+    assert "acsa" in repr(s)
+    assert set(am.PRESETS) >= {"aste", "asqp", "acos", "ner", "re", "labels"}
+    assert am.acos is am.asqp
