@@ -1,0 +1,41 @@
+[
+ {
+  "annotator": "ana",
+  "id": 1,
+  "text": "The pizza was great.",
+  "opinions": [
+   {
+    "target": "pizza",
+    "sentiment": "positive"
+   }
+  ]
+ },
+ {
+  "annotator": "ion",
+  "id": 1,
+  "text": "The pizza was great.",
+  "opinions": [
+   {
+    "target": "Pizza",
+    "sentiment": "positive"
+   }
+  ]
+ },
+ {
+  "annotator": "ana",
+  "id": 2,
+  "text": "Meh.",
+  "opinions": []
+ },
+ {
+  "annotator": "ion",
+  "id": 2,
+  "text": "Meh.",
+  "opinions": [
+   {
+    "target": "NULL",
+    "sentiment": "neutral"
+   }
+  ]
+ }
+]

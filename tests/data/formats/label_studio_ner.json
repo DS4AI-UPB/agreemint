@@ -1,0 +1,168 @@
+[
+ {
+  "id": 101,
+  "data": {
+   "text": "Maria Pop works at Contoso in Paris."
+  },
+  "annotations": [
+   {
+    "id": 1,
+    "completed_by": 7,
+    "was_cancelled": false,
+    "result": [
+     {
+      "id": "a",
+      "from_name": "label",
+      "to_name": "text",
+      "type": "labels",
+      "value": {
+       "start": 0,
+       "end": 9,
+       "text": "Maria Pop",
+       "labels": [
+        "PER"
+       ]
+      }
+     },
+     {
+      "id": "b",
+      "from_name": "label",
+      "to_name": "text",
+      "type": "labels",
+      "value": {
+       "start": 19,
+       "end": 26,
+       "text": "Contoso",
+       "labels": [
+        "ORG"
+       ]
+      }
+     },
+     {
+      "id": "c",
+      "from_name": "label",
+      "to_name": "text",
+      "type": "labels",
+      "value": {
+       "start": 30,
+       "end": 35,
+       "text": "Paris",
+       "labels": [
+        "LOC"
+       ]
+      }
+     },
+     {
+      "type": "relation",
+      "from_id": "a",
+      "to_id": "b",
+      "direction": "right"
+     }
+    ]
+   },
+   {
+    "id": 2,
+    "completed_by": 9,
+    "was_cancelled": false,
+    "result": [
+     {
+      "id": "d",
+      "from_name": "label",
+      "to_name": "text",
+      "type": "labels",
+      "value": {
+       "start": 0,
+       "end": 9,
+       "text": "Maria Pop",
+       "labels": [
+        "PER"
+       ]
+      }
+     },
+     {
+      "id": "e",
+      "from_name": "label",
+      "to_name": "text",
+      "type": "labels",
+      "value": {
+       "start": 19,
+       "end": 26,
+       "text": "Contoso",
+       "labels": [
+        "LOC"
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "id": 3,
+    "completed_by": 11,
+    "was_cancelled": true,
+    "result": []
+   }
+  ]
+ },
+ {
+  "id": 102,
+  "data": {
+   "text": "John visited Rome."
+  },
+  "annotations": [
+   {
+    "id": 4,
+    "completed_by": 7,
+    "result": [
+     {
+      "id": "f",
+      "from_name": "label",
+      "to_name": "text",
+      "type": "labels",
+      "value": {
+       "start": 0,
+       "end": 4,
+       "text": "John",
+       "labels": [
+        "PER"
+       ]
+      }
+     },
+     {
+      "id": "g",
+      "from_name": "label",
+      "to_name": "text",
+      "type": "labels",
+      "value": {
+       "start": 13,
+       "end": 17,
+       "text": "Rome",
+       "labels": [
+        "LOC"
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "id": 5,
+    "completed_by": 9,
+    "result": [
+     {
+      "id": "h",
+      "from_name": "label",
+      "to_name": "text",
+      "type": "labels",
+      "value": {
+       "start": 0,
+       "end": 4,
+       "text": "John",
+       "labels": [
+        "PER"
+       ]
+      }
+     }
+    ]
+   }
+  ]
+ }
+]

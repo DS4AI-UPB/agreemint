@@ -1,0 +1,16 @@
+[
+ {
+  "text": "The pizza was great but the service was slow.",
+  "acd": [
+   "food",
+   "service"
+  ]
+ },
+ {
+  "text": "Nice ambience, overpriced wine.",
+  "acd": [
+   "ambience",
+   "drinks"
+  ]
+ }
+]

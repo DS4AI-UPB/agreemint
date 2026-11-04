@@ -1,0 +1,13 @@
+# sent_id = d1
+Maria B-PER
+Pop B-PER
+works O
+at O
+Contoso B-ORG
+. O
+
+# sent_id = d2
+John B-PER
+visited O
+Rome B-LOC
+. O

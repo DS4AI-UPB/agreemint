@@ -1,0 +1,21 @@
+[
+ {
+  "text": "The burgers were top-notch, the fries were ok, but it definitely cost an arm and a leg.",
+  "aspects": [
+   {
+    "term": "burgers",
+    "from": 4,
+    "to": 11
+   },
+   {
+    "term": "fries"
+   }
+  ]
+ },
+ {
+  "text": "The pizza was great but the service was slow."
+ },
+ {
+  "text": "The soup was cold and bland."
+ }
+]

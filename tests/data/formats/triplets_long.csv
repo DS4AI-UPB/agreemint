@@ -1,0 +1,8 @@
+coder,sentence_id,aspect,aspect_from,aspect_to,opinion,opinion_from,opinion_to,sentiment
+ana,s1,pizza,4,9,great,14,19,pos
+ana,s1,service,28,35,slow,40,44,neg
+ion,s1,pizza,4,9,great,14,19,pos
+ion,s1,service,28,35,slow,40,44,neu
+ana,s2,,,,,,,
+ion,s2,wine,0,4,cheap,9,14,pos
+ana,s3,staff,4,9,friendly,14,22,pos

@@ -1,0 +1,38 @@
+[
+ {
+  "tokens": [
+   "Maria",
+   "Pop",
+   "works",
+   "at",
+   "Contoso",
+   "in",
+   "Paris",
+   "."
+  ],
+  "ner_tags": [
+   "B-PER",
+   "I-PER",
+   "O",
+   "O",
+   "B-ORG",
+   "O",
+   "B-LOC",
+   "O"
+  ]
+ },
+ {
+  "tokens": [
+   "John",
+   "visited",
+   "Rome",
+   "."
+  ],
+  "ner_tags": [
+   "B-PER",
+   "O",
+   "B-LOC",
+   "O"
+  ]
+ }
+]

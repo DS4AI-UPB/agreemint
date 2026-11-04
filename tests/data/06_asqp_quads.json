@@ -1,0 +1,25 @@
+[
+ {
+  "text": "The burgers were top-notch, the fries were ok, but it definitely cost an arm and a leg.",
+  "quads": [
+   [
+    "burgers",
+    "food",
+    "positive",
+    "top-notch"
+   ],
+   [
+    "NULL",
+    "price",
+    "negative",
+    "cost an arm and a leg"
+   ]
+  ]
+ },
+ {
+  "text": "The pizza was great but the service was slow."
+ },
+ {
+  "text": "Nice ambience, overpriced wine."
+ }
+]

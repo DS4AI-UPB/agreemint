@@ -1,0 +1,20 @@
+[
+ {
+  "text": "The burgers were top-notch, the fries were ok, but it definitely cost an arm and a leg.",
+  "tasd": [
+   [
+    "burgers",
+    "food",
+    "positive"
+   ],
+   [
+    "NULL",
+    "price",
+    "negative"
+   ]
+  ]
+ },
+ {
+  "text": "The pizza was great but the service was slow."
+ }
+]

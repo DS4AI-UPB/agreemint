@@ -1,0 +1,12 @@
+[
+ {
+  "text": "The pizza was great but the service was slow.",
+  "opinions": [
+   "great",
+   "slow"
+  ]
+ },
+ {
+  "text": "The soup was cold and bland."
+ }
+]

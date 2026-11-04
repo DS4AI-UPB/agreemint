@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Reviews>
+ <Review rid="r1">
+  <sentences>
+   <sentence id="r1:0">
+    <text>The pizza was great but the service was slow.</text>
+    <Opinions>
+     <Opinion target="pizza" category="FOOD#QUALITY" polarity="positive" from="4" to="9"/>
+     <Opinion target="service" category="SERVICE#GENERAL" polarity="neutral" from="28" to="35"/>
+    </Opinions>
+   </sentence>
+   <sentence id="r1:1">
+    <text>Overpriced for what you get.</text>
+    <Opinions>
+     <Opinion target="NULL" category="RESTAURANT#PRICES" polarity="negative" from="0" to="0"/>
+    </Opinions>
+   </sentence>
+   <sentence id="r1:2" OutOfScope="TRUE">
+    <text>We went on a Tuesday.</text>
+   </sentence>
+  </sentences>
+ </Review>
+</Reviews>

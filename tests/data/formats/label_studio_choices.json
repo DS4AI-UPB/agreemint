@@ -1,0 +1,82 @@
+[
+ {
+  "id": 1,
+  "data": {
+   "text": "Great food"
+  },
+  "annotations": [
+   {
+    "completed_by": {
+     "id": 7,
+     "email": "ana@lab.ro"
+    },
+    "result": [
+     {
+      "type": "choices",
+      "value": {
+       "choices": [
+        "pos"
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "completed_by": {
+     "id": 9,
+     "email": "ion@lab.ro"
+    },
+    "result": [
+     {
+      "type": "choices",
+      "value": {
+       "choices": [
+        "pos"
+       ]
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": 2,
+  "data": {
+   "text": "Slow"
+  },
+  "annotations": [
+   {
+    "completed_by": {
+     "id": 7,
+     "email": "ana@lab.ro"
+    },
+    "result": [
+     {
+      "type": "choices",
+      "value": {
+       "choices": [
+        "neg"
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "completed_by": {
+     "id": 9,
+     "email": "ion@lab.ro"
+    },
+    "result": [
+     {
+      "type": "choices",
+      "value": {
+       "choices": [
+        "neu"
+       ]
+      }
+     }
+    ]
+   }
+  ]
+ }
+]

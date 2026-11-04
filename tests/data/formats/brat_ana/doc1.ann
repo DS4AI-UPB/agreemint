@@ -1,0 +1,5 @@
+T1	PER 0 9	Maria Pop
+T2	ORG 19 26	Contoso
+T3	LOC 30 35	Paris
+R1	Works_For Arg1:T1 Arg2:T2
+#1	AnnotatorNotes T1	check

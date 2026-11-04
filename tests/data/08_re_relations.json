@@ -1,0 +1,29 @@
+[
+ {
+  "text": "The cup contained coffee.",
+  "relations": [
+   {
+    "head": "coffee",
+    "head_category": "drink",
+    "tail": "cup",
+    "tail_category": "container",
+    "relation": "content-container"
+   }
+  ]
+ },
+ {
+  "text": "The burst was caused by pressure.",
+  "relations": [
+   [
+    "pressure",
+    "force",
+    "cause-effect",
+    "burst",
+    "event"
+   ]
+  ]
+ },
+ {
+  "text": "Actorul Kevin Spacey a vorbit cu Maria Pop la Contoso."
+ }
+]

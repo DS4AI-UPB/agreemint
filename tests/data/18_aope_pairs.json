@@ -1,0 +1,18 @@
+[
+ {
+  "text": "The pizza was great but the service was slow.",
+  "pairs": [
+   [
+    "pizza",
+    "great"
+   ],
+   [
+    "service",
+    "slow"
+   ]
+  ]
+ },
+ {
+  "text": "Nice ambience, overpriced wine."
+ }
+]

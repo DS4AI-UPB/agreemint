@@ -1,0 +1,6 @@
+text,aspects,title,stars
+"The burgers were top-notch, the fries were ok, but it definitely cost an arm and a leg.",food:positive:0;price:negative:1,Burger night,4
+The pizza was great but the service was slow.,food:positive:0;service:negative:0,Pizza,3
+"Nice ambience, overpriced wine.",ambience:positive:0;price:negative:0,Wine bar,3
+Friendly staff and a cozy terrace.,,Terrace,5
+The soup was cold and bland.,,Soup,1

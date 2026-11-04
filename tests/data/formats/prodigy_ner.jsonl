@@ -1,0 +1,4 @@
+{"text": "Maria Pop works at Contoso.", "_annotator_id": "ner-ana", "answer": "accept", "spans": [{"start": 0, "end": 9, "label": "PER"}, {"start": 19, "end": 26, "label": "ORG"}]}
+{"text": "Maria Pop works at Contoso.", "_annotator_id": "ner-ion", "answer": "accept", "spans": [{"start": 0, "end": 9, "label": "PER"}]}
+{"text": "John visited Rome.", "_annotator_id": "ner-ana", "answer": "accept", "spans": []}
+{"text": "John visited Rome.", "_annotator_id": "ner-ion", "answer": "reject", "spans": [{"start": 0, "end": 4, "label": "PER"}]}

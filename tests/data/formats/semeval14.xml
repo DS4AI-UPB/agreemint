@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sentences>
+ <sentence id="813">
+  <text>All the appetizers and salads were fabulous, the steak was mouth watering.</text>
+  <aspectTerms>
+   <aspectTerm term="appetizers" polarity="positive" from="8" to="18"/>
+   <aspectTerm term="salads" polarity="positive" from="23" to="29"/>
+   <aspectTerm term="steak" polarity="positive" from="49" to="54"/>
+  </aspectTerms>
+  <aspectCategories>
+   <aspectCategory category="food" polarity="positive"/>
+  </aspectCategories>
+ </sentence>
+ <sentence id="814">
+  <text>The service was a bit slow.</text>
+  <aspectTerms>
+   <aspectTerm term="service" polarity="negative" from="4" to="11"/>
+  </aspectTerms>
+  <aspectCategories>
+   <aspectCategory category="service" polarity="negative"/>
+  </aspectCategories>
+ </sentence>
+</sentences>
