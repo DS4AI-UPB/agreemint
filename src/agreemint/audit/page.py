@@ -10,6 +10,7 @@ from ..utils import is_missing
 from ..version import __version__
 from . import charts
 from .findings import WARN, findings
+from .logo import LOGO
 from .markup import details, escape, interval, lines_of, number, number_cell, shorten, table
 from .theme import CSS, color_overrides
 
@@ -59,10 +60,10 @@ class _AuditPage:
         return (f"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' "
                 f"content='width=device-width,initial-scale=1'><title>{escape(self.title)}</title>"
                 f"<style>{CSS}{color_overrides(self.colors)}</style></head>"
-                f"<body><main><h1>{escape(self.title)}</h1>"
+                f"<body><main><header><div><h1>{escape(self.title)}</h1>"
                 f"<p class='sub'>{len(self.names)} annotators · {len(self.ag.items)} items · scheme "
                 f"<code>{escape(s.name)}</code> (unit = {escape(', '.join(s.identity) or 'the item')}; "
-                f"label = {escape(s.label or 'presence only')})</p>")
+                f"label = {escape(s.label or 'presence only')})</p></div><div class='brand'>{LOGO}</div></header>")
 
     def _tile_list(self) -> list[tuple]:
         mean, dataset = self.report.mean, self.report.dataset

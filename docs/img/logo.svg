@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="96" viewBox="0 0 512 96" role="img" aria-labelledby="title desc">
+  <title id="title">agreemint logo</title>
+  <desc id="desc">The word agreemint in wide pixel letters: agree in lavender and mint in mint green, with the i drawn as a leaning mint leaf.</desc>
+  <g shape-rendering="crispEdges">
+    <!-- "agree": one letter per line -->
+    <g fill="#B9A0F5">
+      <rect x="22" y="33" width="36" height="6"/><rect x="52" y="39" width="12" height="6"/><rect x="22" y="45" width="42" height="6"/><rect x="16" y="51" width="12" height="6"/><rect x="52" y="51" width="12" height="6"/><rect x="22" y="57" width="42" height="6"/>
+      <rect x="76" y="33" width="42" height="6"/><rect x="70" y="39" width="12" height="6"/><rect x="106" y="39" width="12" height="6"/><rect x="70" y="45" width="12" height="6"/><rect x="106" y="45" width="12" height="6"/><rect x="70" y="51" width="12" height="6"/><rect x="106" y="51" width="12" height="6"/><rect x="76" y="57" width="42" height="6"/><rect x="106" y="63" width="12" height="6"/><rect x="76" y="69" width="36" height="6"/>
+      <rect x="124" y="33" width="12" height="6"/><rect x="142" y="33" width="24" height="6"/><rect x="124" y="39" width="24" height="6"/><rect x="124" y="45" width="12" height="6"/><rect x="124" y="51" width="12" height="6"/><rect x="124" y="57" width="12" height="6"/>
+      <rect x="178" y="33" width="36" height="6"/><rect x="172" y="39" width="12" height="6"/><rect x="208" y="39" width="12" height="6"/><rect x="172" y="45" width="48" height="6"/><rect x="172" y="51" width="12" height="6"/><rect x="178" y="57" width="42" height="6"/>
+      <rect x="232" y="33" width="36" height="6"/><rect x="226" y="39" width="12" height="6"/><rect x="262" y="39" width="12" height="6"/><rect x="226" y="45" width="48" height="6"/><rect x="226" y="51" width="12" height="6"/><rect x="232" y="57" width="42" height="6"/>
+    </g>
+    <!-- "m", "n" and "t" -->
+    <g fill="#1FC79B">
+      <rect x="280" y="33" width="66" height="6"/><rect x="280" y="39" width="12" height="6"/><rect x="310" y="39" width="12" height="6"/><rect x="340" y="39" width="12" height="6"/><rect x="280" y="45" width="12" height="6"/><rect x="310" y="45" width="12" height="6"/><rect x="340" y="45" width="12" height="6"/><rect x="280" y="51" width="12" height="6"/><rect x="310" y="51" width="12" height="6"/><rect x="340" y="51" width="12" height="6"/><rect x="280" y="57" width="12" height="6"/><rect x="310" y="57" width="12" height="6"/><rect x="340" y="57" width="12" height="6"/>
+      <rect x="400" y="33" width="42" height="6"/><rect x="400" y="39" width="12" height="6"/><rect x="436" y="39" width="12" height="6"/><rect x="400" y="45" width="12" height="6"/><rect x="436" y="45" width="12" height="6"/><rect x="400" y="51" width="12" height="6"/><rect x="436" y="51" width="12" height="6"/><rect x="400" y="57" width="12" height="6"/><rect x="436" y="57" width="12" height="6"/>
+      <rect x="466" y="27" width="12" height="6"/><rect x="454" y="33" width="42" height="6"/><rect x="466" y="39" width="12" height="6"/><rect x="466" y="45" width="12" height="6"/><rect x="466" y="51" width="12" height="6"/><rect x="472" y="57" width="24" height="6"/>
+    </g>
+    <!-- The i is a leaning leaf: blade, then vein and stem -->
+    <g fill="#1FC79B">
+      <rect x="376" y="21" width="12" height="6"/><rect x="370" y="27" width="6" height="6"/><rect x="382" y="27" width="12" height="6"/><rect x="364" y="33" width="12" height="6"/><rect x="382" y="33" width="12" height="6"/><rect x="364" y="39" width="6" height="6"/><rect x="376" y="39" width="12" height="6"/><rect x="358" y="45" width="12" height="6"/><rect x="376" y="45" width="12" height="6"/><rect x="358" y="51" width="6" height="6"/><rect x="370" y="51" width="12" height="6"/>
+    </g>
+    <g fill="#0E9F75">
+      <rect x="376" y="27" width="6" height="6"/><rect x="376" y="33" width="6" height="6"/><rect x="370" y="39" width="6" height="6"/><rect x="370" y="45" width="6" height="6"/><rect x="364" y="51" width="6" height="6"/><rect x="364" y="57" width="6" height="6"/>
+    </g>
+  </g>
+</svg>

@@ -1,6 +1,6 @@
 <div align="center">
 
-# agreemint
+<img src="docs/img/logo.svg" width="512" alt="agreemint">
 
 ### Inter-Annotator Agreement for Structured Annotation: Spans, Relations, Tuples and ABSA
 
@@ -111,6 +111,8 @@ lead vs eva: score 0.475 [0.377, 0.566] on 105 items
 
 A low kappa alone would not say why. Opinions agree (F1 0.95) while aspects do not (0.73), and lenient F1 is far
 above exact F1: the annotators find the same aspects but draw their boundaries differently.
+
+<p align="center"><img src="docs/img/demo.gif" width="800" alt="A Python session computing agreement with agreemint, then the audit page it writes"></p>
 
 ## Reading any file
 
