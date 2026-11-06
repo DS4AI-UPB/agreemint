@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/DS4AI-UPB/agreemint/main/docs/img/logo.svg?sanitize=true" width="512" alt="agreemint">
+<img src="docs/img/logo.svg" width="512" alt="agreemint">
 
 ### Inter-Annotator Agreement for Structured Annotation: Spans, Relations, Tuples and ABSA
 
@@ -114,7 +114,7 @@ lead vs eva: score 0.678 [0.613, 0.740] on 105 items
 A low score alone would not say why. Opinions agree (F1 0.95) while aspects do not (0.73), and lenient F1 is far
 above exact F1: the annotators find the same aspects but draw their boundaries differently.
 
-<p align="center"><img src="https://raw.githubusercontent.com/DS4AI-UPB/agreemint/main/docs/img/demo.gif" width="800" alt="A Python session computing agreement with agreemint, then the audit page it writes"></p>
+<p align="center"><img src="docs/img/demo.gif" width="800" alt="A Python session computing agreement with agreemint, then the audit page it writes"></p>
 
 ## Reading any file
 
@@ -171,7 +171,7 @@ writes one self-contained HTML page (no network, light and dark mode) that opens
 language, then the pairwise heatmap, F1 per field, the label confusion matrix, agreement with the reference
 over time, and the disagreements to adjudicate. Every chart has a table next to it and a tooltip on each mark.
 
-<p align="center"><img src="https://raw.githubusercontent.com/DS4AI-UPB/agreemint/main/docs/img/audit.png" width="720" alt="The top of an audit page: headline numbers and findings"></p>
+<p align="center"><img src="docs/img/audit.png" width="720" alt="The top of an audit page: headline numbers and findings"></p>
 
 For papers, `figures` writes every diagram that applies into a folder, as **PDF by default** (vector, text kept
 as text) or PNG/SVG:
@@ -201,8 +201,8 @@ and heatmaps use a single mint gradient. The series colours are checked for colo
 neighbouring colours differ in lightness as well as hue.
 
 <p align="center">
-<img src="https://raw.githubusercontent.com/DS4AI-UPB/agreemint/main/docs/img/elements.png" width="420" alt="F1 per field">
-<img src="https://raw.githubusercontent.com/DS4AI-UPB/agreemint/main/docs/img/blocks.png" width="420" alt="Agreement with the reference over blocks of 20 items">
+<img src="docs/img/elements.png" width="420" alt="F1 per field">
+<img src="docs/img/blocks.png" width="420" alt="Agreement with the reference over blocks of 20 items">
 </p>
 
 ## What to use when
