@@ -22,6 +22,26 @@ DEFAULT_BOOTSTRAP = 1000
 F1_KINDS = ("detection", "exact", "lenient")
 
 
+def block_bounds(n: int, size: int) -> list[tuple[int, int]]:
+    """
+    ``(start, stop)`` of consecutive blocks of ``size`` items out of ``n``.
+
+    A last block shorter than half of ``size`` joins the block before it, so that no block rests on a
+    handful of items.
+
+    Examples
+    --------
+    >>> block_bounds(105, 20)
+    [(0, 20), (20, 40), (40, 60), (60, 80), (80, 105)]
+    >>> block_bounds(50, 20)
+    [(0, 20), (20, 40), (40, 50)]
+    """
+    bounds = [(start, min(start + size, n)) for start in range(0, n, size)]
+    if len(bounds) > 1 and bounds[-1][1] - bounds[-1][0] < size / 2:
+        bounds[-2:] = [(bounds[-2][0], n)]
+    return bounds
+
+
 class Agreement:
     """
     Inter-annotator agreement for one annotation scheme.
@@ -78,6 +98,20 @@ class Agreement:
             annotator: {item: self.scheme.units(rows, self.span_modes) for item, rows in items.items()}
             for annotator, items in self._rows.items()}
         self._warn_merged_mentions()
+        self._warn_outside_universe()
+
+    def _warn_outside_universe(self) -> None:
+        universe = self.scheme.universe
+        if universe is None:
+            return
+        outside = {identity for items in self._units.values() for units in items.values()
+                   for identity in units.units if identity not in universe}
+        if outside:
+            shown = ", ".join(sorted(repr(i[0] if len(i) == 1 else i) for i in outside)[:5])
+            more = ", ..." if len(outside) > 5 else ""
+            warnings.warn(f"{len(outside)} unit(s) are not in the scheme's universe ({shown}{more}); they are "
+                          f"compared like the others, but check them for typos or a missing entry in the "
+                          f"universe.", UserWarning, stacklevel=3)
 
     def _warn_merged_mentions(self) -> None:
         if "text" not in self.span_modes.values():
@@ -255,13 +289,14 @@ class Agreement:
         -------
         Metrics
             A dictionary that also allows attribute access. Keys include ``n_items``, ``score`` (the
-            headline measure named by ``score_metric``), the chance-corrected coefficients on the union of
-            units, ``observed_agreement``, ``macro_f1`` and ``item_agreement``; for structured schemes also
-            ``detection_f1``, ``exact_f1``, ``label_agreement_matched``, ``label_kappa_matched``,
-            ``lenient_f1`` (span schemes) and ``element_f1`` (one F1 per field). With bootstrap,
-            ``score_ci`` and ``detection_f1_ci`` hold percentile intervals, ``*_ci_undefined`` the number of
-            resamples left out because the statistic was undefined, and ``ci_level`` the confidence level
-            when it is not 0.95.
+            headline measure named by ``score_metric``, see `Scheme.headline`), the chance-corrected
+            coefficients on the union of units (except for open presence tasks), ``observed_agreement``,
+            ``macro_f1`` and ``item_agreement``; for structured schemes also ``detection_f1``,
+            ``exact_f1``, ``label_agreement_matched``, ``label_kappa_matched``, ``lenient_f1`` (span
+            schemes) and ``element_f1`` (one F1 per field). With bootstrap, ``score_ci`` and
+            ``detection_f1_ci`` hold percentile intervals (and ``cohen_kappa_ci`` when the headline is
+            exact-tuple F1), ``*_ci_undefined`` the number of resamples left out because the statistic
+            was undefined, and ``ci_level`` the confidence level when it is not 0.95.
 
         Examples
         --------
@@ -307,12 +342,14 @@ class Agreement:
 
     def score(self, a=None, b=None) -> float:
         """
-        The headline score: Cohen's kappa, or detection F1 for presence schemes without a universe.
+        The headline score: Cohen's kappa for single-label schemes and schemes with a universe;
+        otherwise exact-tuple F1, or detection F1 for presence schemes (see `Scheme.headline`).
 
         Parameters
         ----------
         a, b : hashable, optional
-            Two annotators, or neither for the mean over all pairs that share items.
+            Two annotators, or neither for the mean over all pairs that share items. Pairs on which
+            the score is undefined are left out of the mean.
 
         Returns
         -------
@@ -458,6 +495,11 @@ class Agreement:
         who finished the item but did not mark the unit contribute "not marked", and annotators who did
         not finish the item are missing. Items finished by fewer than two annotators are skipped.
 
+        Without a universe, a unit that some annotators marked and others did not gives pairs of "not
+        marked" values, and there are more of them the more annotators there are, so on open sets alpha
+        rises with the number of annotators; compare it only between rounds with the same number. With
+        a universe, "not marked" is a true negative.
+
         Parameters
         ----------
         level : {"nominal", "ordinal", "interval", "ratio"}, optional
@@ -595,8 +637,10 @@ class Agreement:
         reference : hashable
             Name of the reference annotator.
         block_size : int, optional
-            Also score consecutive blocks of this many shared items, in item order, which shows learning
-            and drift over the round.
+            Also score consecutive blocks of this many shared items, which shows learning and drift over
+            the round. Blocks follow the order of the annotator's items in the data, so the data should
+            list each annotator's items in the order they were annotated. A last block shorter than half
+            of ``block_size`` joins the block before it.
         threshold : float, optional
             Pass mark for the headline score; adds ``passes`` to the results (and to each block).
         bootstrap : int, optional
@@ -628,8 +672,8 @@ class Agreement:
     # Change of the score from the first block to the last, with a bootstrap interval: the two blocks share no
     # items, so each is resampled on its own and the interval is that of the differences.
     def _block_change(self, reference, name, items, block_size, rounds) -> dict:
-        first = items[:block_size]
-        last = items[(len(items) - 1) // block_size * block_size:]
+        bounds = block_bounds(len(items), block_size)
+        first, last = (items[start:stop] for start, stop in (bounds[0], bounds[-1]))
         scores = [self._metrics(reference, name, 0, chunk)["score"] for chunk in (first, last)]
         out = {"block_change": scores[1] - scores[0]}
         if rounds:
@@ -643,10 +687,10 @@ class Agreement:
 
     def _blocks(self, reference, name, items, block_size, threshold) -> list[Metrics]:
         blocks = []
-        for start in range(0, len(items), block_size):
-            chunk = items[start:start + block_size]
+        for start, stop in block_bounds(len(items), block_size):
+            chunk = items[start:stop]
             block = Metrics(self._metrics(reference, name, 0, chunk))
-            block["range"] = (start + 1, start + len(chunk))
+            block["range"] = (start + 1, stop)
             if threshold is not None:
                 block["passes"] = passes(block["score"], threshold)
             blocks.append(block)

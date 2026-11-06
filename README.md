@@ -7,7 +7,7 @@
 Ana-Maria Luisa Mocanu, Ciprian-Octavian Truică, Elena-Simona Apostol
 
 [![Tests](https://github.com/DS4AI-UPB/agreemint/actions/workflows/tests.yml/badge.svg)](https://github.com/DS4AI-UPB/agreemint/actions/workflows/tests.yml)
-[![Python Version](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/downloads/)
+[![Python Version](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 [Installation](#installation) • [Quick start](#quick-start) • [Reading any file](#reading-any-file) •
@@ -33,7 +33,7 @@ The resulting scores cannot be compared.
    multi-label, spans, relations and the ABSA tasks (ACSA, ACD, ATSA, ATE, OTE, AOPE, ASTE, TASD, ASQP/ACOS).
 2. **The coefficient.** Kappa needs true negatives. Closed sets (aspect categories, label sets) have them;
    open span tasks do not, so their headline is pairwise F1. On every structured task agreemint separates the two
-   stages a single number mixes: **detection** (did they mark the same units?) and **labelling** (given a unit
+   stages a single number mixes: **detection** (did they mark the same units?) and **labeling** (given a unit
    both marked, did they label it the same?), plus F1 per field, exact-tuple F1 and lenient (overlapping-span)
    F1.
 3. **The audit.** Bootstrap intervals, Krippendorff's alpha and Fleiss' kappa across all annotators,
@@ -58,7 +58,7 @@ pytest -q
 python docs/make_assets.py    # rebuilds the images of this README (the screenshots need Chrome)
 ```
 
-agreemint needs Python 3.11 or later and depends only on NumPy. Figures need matplotlib; Excel and Parquet files
+agreemint needs Python 3.10 or later and depends only on NumPy. Figures need matplotlib; Excel and Parquet files
 and `Report.to_frame()` need pandas (with openpyxl or pyarrow).
 
 ## Quick start
@@ -92,6 +92,7 @@ m.detection_f1             # 0.80  2 shared triplets out of 2 + 3
 m.label_agreement_matched  # 0.50  and gave one of the two the same sentiment
 m.exact_f1                 # 0.40  whole triplets that match
 m.element_f1               # {'aspect': 0.8, 'opinion': 0.8, 'polarity': 0.5}
+m.score                    # 0.40  the headline: exact tuple F1 on this open set of triplets
 m.cohen_kappa              # 0.25  kappa over the union of triplets ("not marked" = None)
 ```
 
@@ -99,18 +100,19 @@ On 120 simulated reviews annotated by four people, one careful, one who includes
 pizza"), and one who drifts on sentiment as she goes, [`examples/quickstart.py`](examples/quickstart.py) prints:
 
 ```text
-Cohen's kappa (mean over pairs): 0.275
+exact-tuple F1 (headline):       0.573
 detection F1:                    0.729
 lenient F1:                      0.749
+Cohen's kappa over the union:    0.275
 Krippendorff's alpha:            0.361
 element F1:                      {'aspect': 0.729, 'opinion': 0.948, 'polarity': 0.813}
 
-lead vs ana: score 0.745 [0.679, 0.809] on 120 items
-lead vs ion: score 0.050 [-0.033, 0.131] on 120 items
-lead vs eva: score 0.475 [0.377, 0.566] on 105 items
+lead vs ana: score 0.873 [0.830, 0.909] on 120 items
+lead vs ion: score 0.459 [0.395, 0.523] on 120 items
+lead vs eva: score 0.678 [0.613, 0.740] on 105 items
 ```
 
-A low kappa alone would not say why. Opinions agree (F1 0.95) while aspects do not (0.73), and lenient F1 is far
+A low score alone would not say why. Opinions agree (F1 0.95) while aspects do not (0.73), and lenient F1 is far
 above exact F1: the annotators find the same aspects but draw their boundaries differently.
 
 <p align="center"><img src="docs/img/demo.gif" width="800" alt="A Python session computing agreement with agreemint, then the audit page it writes"></p>
@@ -230,16 +232,16 @@ neighbouring colours differ in lightness as well as hue.
 |---|---|---|---|---|
 | `labels(order=None)` | label | the item | label | kappa |
 | `multilabel(labels=None)` | label | label | presence | kappa (with labels) or F1 |
-| `spans(typed=True)` | entity, type | entity span | type | kappa |
-| `relations()` | head, head_type, relation, tail, tail_type | unordered {head, tail} | relation + direction | kappa |
-| `acsa(categories=None)` | category, polarity, implicit | category | polarity | kappa |
+| `spans(typed=True)` | entity, type | entity span | type | exact F1 |
+| `relations()` | head, head_type, relation, tail, tail_type | unordered {head, tail} | relation + direction | exact F1 |
+| `acsa(categories=None)` | category, polarity, implicit | category | polarity | kappa (with categories) or exact F1 |
 | `acd(categories=None)` | category | category | presence | kappa (with categories) or F1 |
-| `atsa()` | aspect, polarity | aspect span | polarity | kappa |
+| `atsa()` | aspect, polarity | aspect span | polarity | exact F1 |
 | `ate()`, `ote()` | aspect / opinion | span | presence | F1 |
 | `aope()` | aspect, opinion | both spans | presence | F1 |
-| `aste()` | aspect, opinion, polarity | aspect + opinion | polarity | kappa |
-| `tasd()` | aspect, category, polarity | aspect + category | polarity | kappa |
-| `asqp()` / `acos()` | aspect, category, polarity, opinion | aspect + category + opinion | polarity | kappa |
+| `aste()` | aspect, opinion, polarity | aspect + opinion | polarity | exact F1 |
+| `tasd()` | aspect, category, polarity | aspect + category | polarity | exact F1 |
+| `asqp()` / `acos()` | aspect, category, polarity, opinion | aspect + category + opinion | polarity | exact F1 |
 | `dimasr()` | aspect, va | aspect span | (valence-arousal rating) | F1 |
 | `dimaste()` | aspect, opinion, va | aspect + opinion | (valence-arousal rating) | F1 |
 | `dimasqp()` | aspect, category, opinion, va | aspect + category + opinion | (valence-arousal rating) | F1 |
@@ -310,10 +312,18 @@ sphinx-build -b html docs docs/_build/html
 * **Undefined coefficients.** When a single category is used throughout, kappa and alpha are undefined and
   agreemint returns `nan`. `Agreement(..., degenerate="one")` returns 1.0 when the agreement is perfect instead,
   as many annotation tools do.
+* **Headline.** Kappa is the headline where it has true negatives: one label per item, or a closed set of
+  units (`acsa(categories)`, `acd(categories)`, `multilabel(labels)`). On open sets the headline is exact tuple
+  F1, the pairwise F1 that annotation papers report for NER and ABSA, which equals detection F1 times label
+  agreement on matched units; for presence tasks it is detection F1.
 * **Kappa on open span tasks** runs over the units either annotator marked, with "not marked" as a label, as
-  is common in the literature. It never contains "both said none", so every missed unit lowers it, and it can
-  fall below 0 even when every label agrees; read it together with detection F1 and label agreement on matched
-  units.
+  is common in the literature, and is still reported (with an interval, `cohen_kappa_ci`). It never contains
+  "both said none", so every missed unit lowers it, and it can fall below 0 even when every label agrees; read
+  it together with detection F1 and label agreement on matched units.
+* **Alpha and Fleiss' kappa over all annotators** on an open set use "not marked" as a value. Annotators who
+  did not mark a unit that someone else marked agree on it, and there are more such pairs the more annotators
+  there are, so these coefficients rise with the number of annotators; compare them only between rounds with
+  the same number of annotators. With a closed set, "not marked" is a genuine true negative.
 * **Several labels on one unit** (two sentiments for one category) are kept as a combined label
   (`negative|positive`), so no annotation silently replaces another.
 * **Lenient F1** uses a maximum matching between labeled tuples whose spans overlap and whose labels agree, so
@@ -322,10 +332,17 @@ sphinx-build -b html docs docs/_build/html
   the other ("the pizza" and "pizza", not "the pizza" and "the service"). `Agreement(..., min_overlap=0.5)`
   requires an intersection over union of at least 0.5 instead of any overlap.
 * **Trends over blocks** against a reference are reported on the audit page only when the bootstrap interval
-  of the change from the first to the last block excludes zero (`against(...)["name"].block_change_ci`).
+  of the change from the first to the last block excludes zero (`against(...)["name"].block_change_ci`). Blocks
+  follow the order of each annotator's items in the data, and a last block shorter than half a block joins the
+  one before it.
+* **Means over pairs** weigh every pair equally and leave out pairs on which a measure is undefined; the text
+  report says how many.
 * **Intervals** are percentile bootstrap intervals over items (1000 resamples, fixed seed), so the same data
   always give the same interval. Resamples in which a statistic is undefined are left out, and their number is
-  reported (`score_ci_undefined`); `confidence=` changes the level.
+  reported (`score_ci_undefined`); `confidence=` changes the level. Annotators are taken as fixed, and with a
+  few dozen items and high agreement the intervals are somewhat too narrow.
+* **XML** files are parsed with `defusedxml` when it is installed (`pip install "agreemint[xml]"`), and with
+  the standard library's parser otherwise.
 * **Errors** raised by agreemint subclass `am.AgreemintError` as well as the matching built-in exception
   (`ValueError`, `KeyError`, `TypeError`, `ImportError`), so `except ValueError` keeps working. Their messages
   live in `agreemint.errors`.

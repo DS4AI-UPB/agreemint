@@ -279,7 +279,7 @@ def blocks(ag, reference, block_size: int, *, metric: str = "score", threshold: 
             _plot_block_line(ax, name, [b.get(metric, float("nan")) for b in found], color, len(names) <= 4)
     if threshold is not None:
         _plot_threshold(ax, threshold)
-    ax.set_xlabel(f"block of {block_size} items", **AXIS_LABEL)
+    ax.set_xlabel(f"block of {block_size} items, in each annotator's order", **AXIS_LABEL)
     ax.set_ylabel(metric.replace("_", " "), **AXIS_LABEL)
     ax.xaxis.get_major_locator().set_params(integer=True)
     lo_x, hi_x = ax.get_xlim()

@@ -20,7 +20,8 @@ def test_aste_hand_worked():
     m = am.Agreement({"A": {0: A_ASTE}, "B": {0: B_ASTE}}, am.aste(), bootstrap=0).pair("A", "B")
     # union of 3 units, labels (pos,pos) (neu,neg) (None,neg): po = 1/3, pe = 1/9 -> kappa = 0.25
     assert m.cohen_kappa == pytest.approx(0.25)
-    assert m.score == m.cohen_kappa and m.score_metric == "cohen_kappa"
+    # open set of units: the headline is exact-tuple F1 = detection F1 x label agreement = 0.8 x 0.5
+    assert m.score == m.exact_f1 == pytest.approx(0.4) and m.score_metric == "exact_f1"
     assert m.detection_f1 == pytest.approx(2 * 2 / 5)
     assert m.exact_f1 == pytest.approx(2 * 1 / 5)
     assert m.label_agreement_matched == pytest.approx(0.5)
@@ -49,7 +50,7 @@ def test_presence_task_headline_is_f1():
     data = {"A": {0: ["pizza", "service"]}, "B": {0: ["pizza"]}}
     ag = am.Agreement(data, am.ate(), bootstrap=0)
     m = ag.pair("A", "B")
-    assert m.score_metric == "f1" and m.score == pytest.approx(2 / 3)
+    assert m.score_metric == "detection_f1" and m.score == pytest.approx(2 / 3)
     assert "cohen_kappa" not in m
     with pytest.raises(ValueError):
         ag.cohen()
@@ -194,6 +195,52 @@ def test_against_blocks_and_threshold():
     assert res["drift"].block_change == pytest.approx(-2) and "block_change_ci" not in res["drift"]
 
 
+def test_short_last_block_joins_the_one_before():
+    ref = {i: "x" if i % 2 else "y" for i in range(45)}
+    ag = am.Agreement({"ref": ref, "other": dict(ref)}, bootstrap=0)
+    blocks = ag.against("ref", block_size=20)["other"].blocks
+    assert [b["range"] for b in blocks] == [(1, 20), (21, 45)]
+    ag = am.Agreement({"ref": {i: "x" for i in range(55)}, "other": {i: "x" for i in range(55)}}, bootstrap=0)
+    assert [b["range"] for b in ag.against("ref", block_size=20)["other"].blocks] == [(1, 20), (21, 40), (41, 55)]
+
+
+def test_exact_f1_headline_interval_and_kappa_interval():
+    rng = random.Random(3)
+    data = {who: {i: [((f"a{k}", 10 * k, 10 * k + 3), rng.choice(["pos", "neg"])) for k in range(3)
+                      if rng.random() < 0.8] for i in range(40)} for who in "AB"}
+    m = am.Agreement(data, am.atsa(), bootstrap=300).pair("A", "B")
+    assert m.score_metric == "exact_f1" and m.score == m.exact_f1
+    assert m.exact_f1 == pytest.approx(m.detection_f1 * m.label_agreement_matched)
+    for key in ("score", "cohen_kappa", "detection_f1"):
+        lo, hi = m[f"{key}_ci"]
+        assert lo <= m[key] <= hi
+
+
+def test_lenient_matching_on_a_long_chain_of_overlaps():
+    # Every span of B overlaps two spans of A; the augmenting paths are as long as the item.
+    n = 3000
+    a = [(("x", 2 * k, 2 * k + 2), "T") for k in range(n)]
+    b = [(("x", 2 * k + 1, 2 * k + 3), "T") for k in range(n)]
+    ag = am.Agreement({"A": {"doc": a}, "B": {"doc": b}}, am.spans(), bootstrap=0)
+    assert ag.f1(kind="lenient") == 1.0 and ag.f1() == 0.0
+
+
+def test_units_outside_the_universe_warn():
+    data = {"A": {"r": [("food", "positive")]}, "B": {"r": [("fod", "positive")]}}
+    with pytest.warns(UserWarning, match="not in the scheme's universe"):
+        am.Agreement(data, am.acsa(["food", "service"]), bootstrap=0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        am.Agreement({"A": {"r": [("food", "positive")]}, "B": {"r": [("service", "negative")]}},
+                     am.acsa(["food", "service"]), bootstrap=0)
+
+
+def test_report_counts_undefined_pairs():
+    ag = am.Agreement({"A": {1: "x", 2: "x"}, "B": {1: "x", 2: "x"}, "C": {1: "x", 2: "y"}}, bootstrap=0)
+    assert ag.cohen() == 0.0
+    assert "score undefined for 1 of 3 pairs" in str(ag.report())
+
+
 def test_block_change_interval():
     rng = random.Random(1)
     ref = {i: rng.choice("xyz") for i in range(120)}
@@ -270,4 +317,6 @@ def test_matches_acat(case):
                 got = 0.0      # ACAT reported an undefined kappa as 0
             assert got == pytest.approx(exp[old], abs=1e-12), old
     if "score_ci_low" in exp:
-        assert m.score_ci == pytest.approx((exp["score_ci_low"], exp["score_ci_high"]), abs=1e-12)
+        # ACAT's headline was kappa on the union of units for every task
+        ci = m.score_ci if m.score_metric == "cohen_kappa" else m.cohen_kappa_ci
+        assert ci == pytest.approx((exp["score_ci_low"], exp["score_ci_high"]), abs=1e-12)

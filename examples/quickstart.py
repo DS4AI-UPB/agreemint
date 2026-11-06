@@ -69,9 +69,10 @@ def main(outdir="."):
     ag = am.Agreement(data, am.aste())
 
     print(ag)
-    print(f"Cohen's kappa (mean over pairs): {ag.cohen():.3f}")
+    print(f"exact-tuple F1 (headline):       {ag.score():.3f}")
     print(f"detection F1:                    {ag.f1():.3f}")
     print(f"lenient F1:                      {ag.f1(kind='lenient'):.3f}")
+    print(f"Cohen's kappa over the union:    {ag.cohen():.3f}")
     print(f"Krippendorff's alpha:            {ag.alpha():.3f}")
     print(f"element F1:                      { {k: round(v, 3) for k, v in ag.element_f1().items()} }")
     print()

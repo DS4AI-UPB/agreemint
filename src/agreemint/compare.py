@@ -70,7 +70,7 @@ class _PairTally:
         self.union_a, self.union_b = [], []
         self.matched_a, self.matched_b = [], []
         self.attributes = {a: ([], []) for a in scheme.attributes}
-        self.detection_items, self.item_equal = [], []
+        self.detection_items, self.exact_items, self.item_equal = [], [], []
         self.detection, self.exact, self.lenient = _Counts(), _Counts(), _Counts()
         self.elements = {f: _Counts() for f in scheme.fields}
         self.undirected_same = self.undirected_total = 0
@@ -85,7 +85,9 @@ class _PairTally:
         common = set(a) & set(b)
         self.detection.add(len(common), len(a), len(b))
         self.detection_items.append((len(common), len(a) + len(b)))
-        self.exact.add(len(ua.tuples & ub.tuples), len(ua.tuples), len(ub.tuples))
+        shared_tuples = len(ua.tuples & ub.tuples)
+        self.exact.add(shared_tuples, len(ua.tuples), len(ub.tuples))
+        self.exact_items.append((shared_tuples, len(ua.tuples) + len(ub.tuples)))
         for identity in sorted_keys(common):
             self._add_matched(a[identity], b[identity])
         self.item_equal.append({i: u.cls for i, u in a.items()} == {i: u.cls for i, u in b.items()})
@@ -218,9 +220,9 @@ def _continuous_f1(t: _PairTally, a: np.ndarray, b: np.ndarray) -> float:
     return float(2.0 * credit / total)
 
 
-def _structured_metrics(t: _PairTally, degenerate: str, detection: float) -> dict:
+def _structured_metrics(t: _PairTally, degenerate: str, detection: float, exact: float) -> dict:
     scheme = t.scheme
-    res = {"detection_f1": detection, "exact_f1": t.exact.f1()}
+    res = {"detection_f1": detection, "exact_f1": exact}
     if not scheme.presence:
         ma, mb = t.matched_a, t.matched_b
         res["label_agreement_matched"] = _or_nan(lambda: co.observed_agreement(ma, mb), ma)
@@ -242,14 +244,28 @@ def _structured_metrics(t: _PairTally, degenerate: str, detection: float) -> dic
     return res
 
 
+def _headline_samples(t: _PairTally, rounds: int, seed: int, degenerate: str) -> np.ndarray:
+    headline = t.scheme.headline
+    if headline == "cohen_kappa":
+        samples = kappa_samples(t.kappa_items, rounds, seed, degenerate)
+        return samples if len(samples) else np.full(rounds, NAN)
+    items = t.exact_items if headline == "exact_f1" else t.detection_items
+    return f1_samples(items, rounds, seed, degenerate)
+
+
 def _interval_metrics(t: _PairTally, rounds: int, seed: int, degenerate: str, confidence: float) -> dict:
     detection = interval(f1_samples(t.detection_items, rounds, seed, degenerate), confidence)
-    if t.scheme.headline == "f1":
+    if t.scheme.headline == "detection_f1":
         score = detection
     else:
-        score = interval(kappa_samples(t.kappa_items, rounds, seed, degenerate), confidence)
+        score = interval(_headline_samples(t, rounds, seed, degenerate), confidence)
+    intervals = [("score", score), ("detection_f1", detection)]
+    if t.scheme.headline == "exact_f1":
+        # Kappa on the union of units is not the headline here, but many annotation papers report it.
+        samples = kappa_samples(t.kappa_items, rounds, seed, degenerate)
+        intervals.append(("cohen_kappa", interval(samples if len(samples) else np.full(rounds, NAN), confidence)))
     res = {}
-    for key, (ci, undefined) in (("score", score), ("detection_f1", detection)):
+    for key, (ci, undefined) in intervals:
         if key == "detection_f1" and t.scheme.single:
             continue
         res[f"{key}_ci"] = ci
@@ -264,7 +280,8 @@ def _interval_metrics(t: _PairTally, rounds: int, seed: int, degenerate: str, co
 def score_samples(pairs: Sequence[tuple[ItemUnits, ItemUnits]], scheme: Scheme, *, rounds: int, seed: int,
                   degenerate: str = "nan", span_modes: dict | None = None) -> np.ndarray:
     """
-    The headline score (kappa on the union of units, or detection F1) on ``rounds`` item resamples.
+    The headline score (kappa, exact-tuple F1 or detection F1; see `Scheme.headline`) on ``rounds`` item
+    resamples.
 
     Used to compare blocks of items: two blocks resampled independently give the bootstrap
     distribution of the change between them.
@@ -277,10 +294,7 @@ def score_samples(pairs: Sequence[tuple[ItemUnits, ItemUnits]], scheme: Scheme, 
     tally = _PairTally(scheme, span_modes or {})
     for ua, ub in pairs:
         tally.add(ua, ub)
-    if scheme.headline == "f1":
-        return f1_samples(tally.detection_items, rounds, seed, degenerate)
-    samples = kappa_samples(tally.kappa_items, rounds, seed, degenerate)
-    return samples if len(samples) else np.full(rounds, NAN)
+    return _headline_samples(tally, rounds, seed, degenerate)
 
 
 def compare(pairs: Sequence[tuple[ItemUnits, ItemUnits]], scheme: Scheme, *, degenerate: str = "nan",
@@ -320,18 +334,23 @@ def compare(pairs: Sequence[tuple[ItemUnits, ItemUnits]], scheme: Scheme, *, deg
         tally.add(ua, ub)
 
     kappa = _or_nan(lambda: co.cohen_kappa(tally.kappa_a, tally.kappa_b, degenerate=degenerate), tally.kappa_a)
-    detection = tally.detection.f1()
-    # Nobody marked anything on any shared item: detection F1 is undefined (or 1 with degenerate='one').
+    detection, exact = tally.detection.f1(), tally.exact.f1()
+    # Nobody marked anything on any shared item: F1 is undefined (or 1 with degenerate='one').
     if np.isnan(detection) and pairs:
         detection = co.undefined(True, degenerate)
+    if np.isnan(exact) and pairs:
+        exact = co.undefined(True, degenerate)
+    headline = {"cohen_kappa": kappa, "exact_f1": exact, "detection_f1": detection}[scheme.headline]
     res = {
         "n_items": len(pairs),
         "units_a": tally.detection.a,
         "units_b": tally.detection.b,
         "score_metric": scheme.headline,
-        "score": detection if scheme.headline == "f1" else kappa,
+        "score": headline,
     }
-    if scheme.headline == "cohen_kappa":
+    # Kappa and the other coefficients on the union of units are reported for every scheme with labels or a
+    # universe; for open presence tasks 'not marked' is the only other category and kappa cannot be positive.
+    if scheme.headline != "detection_f1":
         res.update(_kappa_metrics(tally, degenerate, kappa))
     la, lb = tally.union_a, tally.union_b
     res["observed_agreement"] = _or_nan(lambda: co.observed_agreement(la, lb), la)
@@ -339,7 +358,7 @@ def compare(pairs: Sequence[tuple[ItemUnits, ItemUnits]], scheme: Scheme, *, deg
     if not scheme.presence and observed_labels:
         res["macro_f1"] = co.macro_f1(la, lb, observed_labels)
     if not scheme.single:
-        res.update(_structured_metrics(tally, degenerate, detection))
+        res.update(_structured_metrics(tally, degenerate, detection, exact))
     res["item_agreement"] = mean_or_nan(tally.item_equal)
     if bootstrap and len(pairs) >= 2:
         res.update(_interval_metrics(tally, bootstrap, seed, degenerate, confidence))

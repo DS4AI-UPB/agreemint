@@ -67,7 +67,7 @@ def _table_records(path: str, fmt: str, sheet) -> list[dict]:
 
 
 def xml_root(path):
-    """The root element of an XML file."""
+    """The root element of an XML file, parsed with defusedxml when it is installed, else the standard library."""
     try:
         from defusedxml import ElementTree
     except ImportError:

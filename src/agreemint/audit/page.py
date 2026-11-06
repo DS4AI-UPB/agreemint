@@ -12,7 +12,7 @@ from ..metrics import ci_label
 from ..utils import is_missing
 from ..version import __version__
 from . import charts
-from .findings import WARN, findings
+from .findings import HEADLINE_NAMES, WARN, findings
 from .logo import LOGO
 from .markup import details, escape, interval, lines_of, number, number_cell, shorten, table
 from .theme import CSS, color_overrides
@@ -74,7 +74,7 @@ class _AuditPage:
     def _tile_list(self) -> list[tuple]:
         mean, dataset = self.report.mean, self.report.dataset
         intervals = [p["score_ci"] for p in self.report.pairs.values() if "score_ci" in p]
-        headline = "kappa" if self.scheme.headline == "cohen_kappa" else "pairwise F1"
+        headline = HEADLINE_NAMES[self.scheme.headline]
         note = (f"{self.ci} {interval(intervals[0])}" if len(intervals) == 1
                 else f"over {len(self.report.pairs)} pairs")
         tiles = [(f"mean {headline}", mean.get("score"), note)]
@@ -118,7 +118,8 @@ class _AuditPage:
         def tip(i, j, v):
             pm = info[(i, j)]
             extra = f", {self.ci} {interval(pm['score_ci'])}" if "score_ci" in pm else ""
-            return f"{names[i]} vs {names[j]}: {self.scheme.headline} {number(v, 3)}{extra}, {pm['n_items']} items"
+            return (f"{names[i]} vs {names[j]}: {HEADLINE_NAMES[self.scheme.headline]} {number(v, 3)}{extra}, "
+                    f"{pm['n_items']} items")
 
         labels = [str(n) for n in names]
         return charts.heatmap(labels, labels, values, lo=lo, hi=1.0, tip=tip, stops=self.stops)
@@ -177,7 +178,7 @@ class _AuditPage:
         if not self.against:
             return ""
         rows = [self._reference_row(n, r) for n, r in self.against.items()]
-        head = ["annotator", "items", self.scheme.headline.replace("_", " "), self.ci, "status"]
+        head = ["annotator", "items", HEADLINE_NAMES[self.scheme.headline], self.ci, "status"]
         out = f"<h2>Against the reference: {escape(self.reference)}</h2>" + table(head, rows)
         return out + (self._blocks() if self.block_size else "")
 
@@ -187,7 +188,8 @@ class _AuditPage:
             return ""
         size = self.block_size
         note = (f"<p class='note'>Score on consecutive blocks of {size} items, in each annotator's "
-                f"order. A rising line shows learning; a falling one, drift.</p>")
+                f"order; a last block shorter than {size / 2:g} items joins the one before it. A rising line "
+                f"shows learning; a falling one, drift.</p>")
         chart = charts.lines(series, threshold=self.threshold, xlabel=f"block of {size} items",
                              n_colors=self.n_colors)
         width = max(len(v) for v in series.values())

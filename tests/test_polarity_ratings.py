@@ -71,7 +71,7 @@ def test_rating_is_read_from_many_shapes():
 def test_rating_is_not_part_of_the_unit():
     s = am.dimasqp()
     assert s.identity == ("aspect", "category", "opinion")
-    assert s.presence and s.headline == "f1"
+    assert s.presence and s.headline == "detection_f1"
     assert "va" not in s.compared_fields
 
 

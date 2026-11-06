@@ -130,6 +130,9 @@ def max_matching(left: Sequence, right: Sequence, ok) -> int:
     """
     Size of a maximum bipartite matching (Kuhn's augmenting paths).
 
+    The search for an augmenting path keeps its own stack rather than recursing, so long chains of
+    overlapping spans in one item do not reach Python's recursion limit.
+
     Parameters
     ----------
     left, right : sequence
@@ -148,15 +151,30 @@ def max_matching(left: Sequence, right: Sequence, ok) -> int:
     """
     adjacency = [[j for j, r in enumerate(right) if ok(lft, r)] for lft in left]
     match_of_right = [-1] * len(right)
-
-    def augment(i, seen):
-        for j in adjacency[i]:
-            if j in seen:
-                continue
-            seen.add(j)
-            if match_of_right[j] == -1 or augment(match_of_right[j], seen):
+    size = 0
+    for root in range(len(left)):
+        seen: set = set()
+        # stack[k] is a left vertex with the edges it has still to try; path[k] the right vertex it would take.
+        stack = [(root, iter(adjacency[root]))]
+        path: list = []
+        found = False
+        while stack and not found:
+            for j in stack[-1][1]:
+                if j in seen:
+                    continue
+                seen.add(j)
+                path.append(j)
+                if match_of_right[j] == -1:
+                    found = True
+                else:
+                    stack.append((match_of_right[j], iter(adjacency[match_of_right[j]])))
+                break
+            else:
+                stack.pop()
+                if path:
+                    path.pop()
+        if found:
+            for (i, _), j in zip(stack, path):
                 match_of_right[j] = i
-                return True
-        return False
-
-    return sum(augment(i, set()) for i in range(len(left)))
+            size += 1
+    return size

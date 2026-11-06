@@ -14,7 +14,7 @@ from ..metrics import ci_label
 from ..utils import NAN, is_missing, nanmean
 from .markup import escape, number
 
-__all__ = ["findings", "kappa_band"]
+__all__ = ["findings", "kappa_band", "HEADLINE_NAMES"]
 
 INFO, WARN = "info", "warn"
 # Landis and Koch (1977) bands for kappa: upper bound and name (below 0 is 'poor').
@@ -30,6 +30,8 @@ PARADOX_OBSERVED, PARADOX_KAPPA = 0.85, 0.5
 # Pairs that share fewer items are flagged; at most this many are listed.
 SMALL_SAMPLE, SHOWN_SMALL = 30, 6
 MIN_BLOCKS, MIN_ANNOTATORS = 3, 3
+# How the page names each headline measure.
+HEADLINE_NAMES = {"cohen_kappa": "kappa", "exact_f1": "exact-tuple F1", "detection_f1": "detection F1"}
 
 
 def kappa_band(k: float) -> str:
@@ -69,7 +71,13 @@ def _headline(c: _Context):
         return [(INFO, f"Mean Cohen's kappa over annotator pairs is {number(score)} "
                        f"({kappa_band(score)} on the Landis & Koch scale, a convention rather than a "
                        f"quality standard).")]
-    return [(INFO, f"Mean pairwise F1 is {number(score)}. Kappa is not reported as the headline because "
+    if c.scheme.headline == "exact_f1":
+        return [(INFO, f"Mean exact-tuple F1 over annotator pairs is {number(score)}: the share of labeled units "
+                       f"that both annotators marked with the same label. With one label per unit, it is the "
+                       f"product of detection F1 and label agreement on matched units, which show where the "
+                       f"disagreement comes from. Kappa is not the headline because this task has no true negatives "
+                       f"(units come only from what someone marked).")]
+    return [(INFO, f"Mean detection F1 over annotator pairs is {number(score)}. Kappa is not reported because "
                    f"this task has no true negatives (units come only from what someone marked).")]
 
 
@@ -77,6 +85,13 @@ def _alpha(c: _Context):
     alpha = c.report.dataset.get("krippendorff_alpha")
     if not _defined(alpha):
         return []
+    if not (c.scheme.single or c.scheme.closed):
+        # On an open set of units, annotators who did not mark a unit someone else marked agree on 'not marked',
+        # and there are more such pairs the more annotators there are, so Krippendorff's limits do not apply.
+        return [(INFO, f"Krippendorff's alpha across all annotators is {number(alpha)}, with 'not marked' as a "
+                       f"value. On an open set of units this alpha rises with the number of annotators, so it is "
+                       f"not graded against Krippendorff's limits; compare it only between rounds with the same "
+                       f"number of annotators.")]
     verdict = ("reliable for most purposes" if alpha >= ALPHA_RELIABLE else
                "acceptable only for tentative conclusions" if alpha >= ALPHA_TENTATIVE else "below 0.667")
     return [(INFO if alpha >= ALPHA_TENTATIVE else WARN,
@@ -84,7 +99,7 @@ def _alpha(c: _Context):
              f"(2004) guideline of 0.8, with 0.667 as the lowest acceptable limit.")]
 
 
-def _detection_or_labelling(c: _Context):
+def _detection_or_labeling(c: _Context):
     det, lab = c.mean.get("detection_f1"), c.mean.get("label_agreement_matched")
     if not _defined(det, lab):
         return []
@@ -96,7 +111,7 @@ def _detection_or_labelling(c: _Context):
         return [(WARN, f"Annotators find the same units (detection F1 {number(det)}) but <b>label them "
                        f"differently</b> (label agreement on matched units {number(lab)}). See the confusion "
                        f"matrix for the labels involved.")]
-    return [(INFO, f"Detection (F1 {number(det)}) and labelling (agreement on matched units {number(lab)}) "
+    return [(INFO, f"Detection (F1 {number(det)}) and labeling (agreement on matched units {number(lab)}) "
                    f"contribute about equally to disagreement.")]
 
 
@@ -111,6 +126,8 @@ def _boundaries(c: _Context):
 
 def _kappa_paradox(c: _Context):
     observed, kappa = c.mean.get("observed_agreement"), c.mean.get("cohen_kappa")
+    if c.scheme.headline != "cohen_kappa":
+        return []
     if not _defined(observed, kappa) or observed < PARADOX_OBSERVED or kappa > PARADOX_KAPPA:
         return []
     return [(WARN, f"Observed agreement is high ({number(observed)}) but kappa is low ({number(kappa)}): one label "
@@ -171,10 +188,10 @@ def _open_set_kappa(c: _Context):
     s = c.scheme
     if s.label is None or s.closed or s.single:
         return []
-    return [(INFO, "Kappa here runs over the units either annotator marked, with 'not marked' as a category. "
-                   "No unit is 'not marked' by both, so every missed unit lowers it, and it can fall below 0 even "
-                   "when all labels agree; read it together with detection F1 and label agreement on matched "
-                   "units.")]
+    return [(INFO, "Kappa in the pair table runs over the units either annotator marked, with 'not marked' as a "
+                   "category. No unit is 'not marked' by both, so every missed unit lowers it, and it can fall "
+                   "below 0 even when all labels agree; read it together with detection F1 and label agreement on "
+                   "matched units.")]
 
 
 def _reference_threshold(c: _Context):
@@ -223,7 +240,7 @@ def _reference_trends(c: _Context):
     return out
 
 
-CHECKS = (_headline, _alpha, _detection_or_labelling, _boundaries, _kappa_paradox, _weakest_field,
+CHECKS = (_headline, _alpha, _detection_or_labeling, _boundaries, _kappa_paradox, _weakest_field,
           _weak_annotator, _small_samples, _incomplete_items, _open_set_kappa, _reference_threshold,
           _reference_trends)
 

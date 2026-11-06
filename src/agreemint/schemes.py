@@ -192,8 +192,16 @@ class Scheme:
 
     @property
     def headline(self) -> str:
-        """The headline measure: ``"f1"`` (detection F1) for open presence tasks, else ``"cohen_kappa"``."""
-        return "f1" if (self.presence and not self.closed) else "cohen_kappa"
+        """
+        The headline measure.
+
+        ``"cohen_kappa"`` where kappa has true negatives: one label per item, or a closed universe of
+        units. Otherwise pairwise F1: ``"exact_f1"`` (exact-tuple F1) when units carry a label, and
+        ``"detection_f1"`` for presence tasks, where the two are equal.
+        """
+        if self.single or self.closed:
+            return "cohen_kappa"
+        return "detection_f1" if self.presence else "exact_f1"
 
     @property
     def span_identity(self) -> list:
@@ -496,7 +504,8 @@ def acsa(categories: Iterable | None = None, *, implicit: bool = True, **kw) -> 
     Parameters
     ----------
     categories : iterable, optional
-        All possible categories (a closed universe, so that kappa has true negatives).
+        All possible categories (a closed universe, so that kappa has true negatives and is the
+        headline); without them, exact-tuple F1 is the headline.
     implicit : bool
         Include the implicit flag (an attribute, default False when empty).
     **kw

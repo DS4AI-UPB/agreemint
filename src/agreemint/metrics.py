@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 
 from .bootstrap import DEFAULT_CONFIDENCE
-from .utils import NAN, nanmean, require, unique
+from .utils import NAN, is_nan, nanmean, require, unique
 
 __all__ = ["Metrics", "Report", "format_value", "passes", "mean_over_pairs"]
 
@@ -163,6 +163,9 @@ class Report:
                  f"{len(ag.items)} items", f"headline: {self.scheme.headline}", "",
                  f"{'mean over pairs':<{width}}  value"]
         lines += [f"{k:<{width}}  {format_value(self.mean[k])}" for k in keys]
+        undefined = sum(is_nan(m.get("score")) for m in self.pairs.values())
+        if undefined:
+            lines.append(f"(score undefined for {undefined} of {len(self.pairs)} pairs, left out of the means)")
         if self.dataset:
             lines.append("")
             lines += [f"{k:<{width}}  {format_value(v) if isinstance(v, float) else v}"

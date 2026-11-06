@@ -31,6 +31,17 @@ def test_findings_flag_boundaries_and_detection():
     assert "which units to mark" in text
 
 
+def test_alpha_on_open_sets_is_not_graded():
+    data = _boundary_data()
+    data["C"] = data["A"]
+    text = " ".join(t for _, t in findings(am.Agreement(data, am.atsa(), bootstrap=0)))
+    assert "rises with the number of annotators" in text and "0.667" not in text
+    assert "exact-tuple F1" in text and "Landis" not in text
+    closed = {w: {i: "x" if (i + k) % 3 else "y" for i in range(30)} for k, w in enumerate("ABC")}
+    text = " ".join(t for _, t in findings(am.Agreement(closed, bootstrap=0)))
+    assert "0.667" in text and "Landis" in text
+
+
 def test_findings_flag_kappa_paradox():
     a = {i: "neg" if i == 0 else "pos" for i in range(40)}
     b = {i: "neg" if i == 1 else "pos" for i in range(40)}

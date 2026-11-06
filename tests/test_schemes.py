@@ -46,9 +46,11 @@ def test_span_keys_and_overlap():
 def test_identity_defaults_and_headline():
     s = am.aste()
     assert s.identity == ("aspect", "opinion") and s.label == "polarity"
-    assert s.headline == "cohen_kappa"
-    assert am.ate().headline == "f1"
+    assert s.headline == "exact_f1"                         # open set with a label
+    assert am.ate().headline == "detection_f1"              # open set, presence only
     assert am.acd(["food"]).headline == "cohen_kappa"      # closed set: kappa has true negatives
+    assert am.acsa(["food"]).headline == "cohen_kappa" and am.acsa().headline == "exact_f1"
+    assert am.labels().headline == "cohen_kappa"
     assert am.acsa().attributes == ("implicit",)
 
 
