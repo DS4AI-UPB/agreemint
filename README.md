@@ -55,7 +55,6 @@ git clone https://github.com/DS4AI-UPB/agreemint
 cd agreemint
 python -m pip install -e ".[dev]"
 pytest -q
-python docs/make_assets.py    # rebuilds the images of this README (the screenshots need Chrome)
 ```
 
 agreemint needs Python 3.11 or later and depends only on NumPy. Figures need matplotlib; Excel and Parquet files
