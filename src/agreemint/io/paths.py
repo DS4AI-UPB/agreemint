@@ -1,3 +1,4 @@
+"""Paths into records: column names, dotted JSON paths, XML attributes and functions (internal)."""
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -11,6 +12,7 @@ XML_TEXT = (".", "text()")
 
 
 def is_xml(x) -> bool:
+    """Whether ``x`` is an XML element."""
     return hasattr(x, "tag") and hasattr(x, "attrib")
 
 
@@ -46,6 +48,7 @@ def _get_nested(obj, path: str, default):
 
 
 def get(obj, path, default=None):
+    """The value at a path (a key, a dotted path, an XML attribute or a function), or ``default``."""
     if path is None:
         return default
     if callable(path):
@@ -58,10 +61,12 @@ def get(obj, path, default=None):
 
 
 def has(obj, path) -> bool:
+    """Whether a path exists in a record."""
     return get(obj, path, MISSING) is not MISSING
 
 
 def keys_of(obj) -> list[str]:
+    """The top-level keys (or XML attributes and children) of a record."""
     if is_xml(obj):
         return [f"@{a}" for a in obj.attrib] + [c.tag for c in obj]
     if isinstance(obj, Mapping):
@@ -70,10 +75,12 @@ def keys_of(obj) -> list[str]:
 
 
 def describe_keys(obj) -> str:
+    """The keys of a record as text, for error messages."""
     return ", ".join(map(str, keys_of(obj)))
 
 
 def get_list(obj, path, cell) -> list | None:
+    """The list at a path (XML children, a JSON list, or a cell parsed into a list)."""
     if is_xml(obj) and isinstance(path, str) and "@" not in path and path not in XML_TEXT:
         return list(obj.iterfind(path))
     value = clean(get(obj, path))
@@ -85,12 +92,14 @@ def get_list(obj, path, cell) -> list | None:
 
 
 def lists_units(obj, path) -> bool:
+    """Whether a path leads to a list of units in this record."""
     if callable(path) or (is_xml(obj) and isinstance(path, str) and "@" not in path and path not in XML_TEXT):
         return True
     return has(obj, path)
 
 
 def guess(record, guesses, what: str, given):
+    """The path given, or the first of the usual names (``id``, ``item``, ...) found in the record."""
     if given is not None:
         if callable(given) or has(record, given):
             return given

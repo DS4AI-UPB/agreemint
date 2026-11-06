@@ -1,3 +1,4 @@
+"""Assembling the audit page (internal; use `Agreement.audit`)."""
 from __future__ import annotations
 
 import datetime as dt
@@ -5,7 +6,9 @@ from itertools import combinations
 
 import numpy as np
 
+from ..bootstrap import DEFAULT_CONFIDENCE
 from ..colors import current_colors, palette, ramp as ramp_stops
+from ..metrics import ci_label
 from ..utils import is_missing
 from ..version import __version__
 from . import charts
@@ -49,8 +52,11 @@ class _AuditPage:
                         if reference is not None else None)
         self.title = title or f"Agreement audit: {self.scheme.name}"
         self.names = ag.annotators
+        # Label of the intervals, following the confidence level chosen for the Agreement object.
+        self.ci = ci_label(getattr(ag, "confidence", DEFAULT_CONFIDENCE))
 
     def render(self) -> str:
+        """The whole page as one HTML string."""
         sections = (self._head, self._tiles, self._findings, self._pairs, self._elements, self._confusion,
                     self._reference, self._disagreements, self._methods, self._footer)
         return "".join(section() for section in sections)
@@ -69,7 +75,8 @@ class _AuditPage:
         mean, dataset = self.report.mean, self.report.dataset
         intervals = [p["score_ci"] for p in self.report.pairs.values() if "score_ci" in p]
         headline = "kappa" if self.scheme.headline == "cohen_kappa" else "pairwise F1"
-        note = f"95% CI {interval(intervals[0])}" if len(intervals) == 1 else f"over {len(self.report.pairs)} pairs"
+        note = (f"{self.ci} {interval(intervals[0])}" if len(intervals) == 1
+                else f"over {len(self.report.pairs)} pairs")
         tiles = [(f"mean {headline}", mean.get("score"), note)]
         if "detection_f1" in mean:
             tiles.append(("detection F1", mean.get("detection_f1"), "same units marked"))
@@ -110,7 +117,7 @@ class _AuditPage:
 
         def tip(i, j, v):
             pm = info[(i, j)]
-            extra = f", 95% CI {interval(pm['score_ci'])}" if "score_ci" in pm else ""
+            extra = f", {self.ci} {interval(pm['score_ci'])}" if "score_ci" in pm else ""
             return f"{names[i]} vs {names[j]}: {self.scheme.headline} {number(v, 3)}{extra}, {pm['n_items']} items"
 
         labels = [str(n) for n in names]
@@ -170,7 +177,7 @@ class _AuditPage:
         if not self.against:
             return ""
         rows = [self._reference_row(n, r) for n, r in self.against.items()]
-        head = ["annotator", "items", self.scheme.headline.replace("_", " "), "95% CI", "status"]
+        head = ["annotator", "items", self.scheme.headline.replace("_", " "), self.ci, "status"]
         out = f"<h2>Against the reference: {escape(self.reference)}</h2>" + table(head, rows)
         return out + (self._blocks() if self.block_size else "")
 
@@ -237,5 +244,6 @@ class _AuditPage:
 
 def audit_html(ag, *, reference=None, block_size=None, threshold=None, title=None, max_examples: int = 25,
                colors=None, ramp=None) -> str:
+    """The audit page of an `Agreement` as an HTML string; see `Agreement.audit`."""
     return _AuditPage(ag, reference=reference, block_size=block_size, threshold=threshold, title=title,
                       max_examples=max_examples, colors=colors, ramp=ramp).render()

@@ -1,3 +1,4 @@
+"""Extracting the field values of one unit from a record (internal)."""
 from __future__ import annotations
 
 from collections.abc import Hashable, Mapping
@@ -71,6 +72,7 @@ class Extractor:
 
     @classmethod
     def raw(cls, scheme=None, recode=None, text_path=None) -> Extractor:
+        """An extractor that returns elements as they are (only recoded)."""
         return cls(scheme, None, recode, text_path, raw=True)
 
     def __call__(self, unit, record=None):
@@ -79,6 +81,7 @@ class Extractor:
         return {f: self.recode(f, self._value(f, spec, unit, record)) for f, spec in self.fields.items()}
 
     def label(self, value):
+        """Recode a bare label value."""
         return value if self.scheme is None else self.recode(self.scheme.fields[0], value)
 
     def _recoded(self, unit):

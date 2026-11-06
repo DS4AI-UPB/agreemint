@@ -1,3 +1,4 @@
+"""Collecting what was read into ``{annotator: {item: annotation}}`` (internal)."""
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -12,14 +13,17 @@ MISSING_MODES = ("empty", "skip")
 
 
 class Collector:
+    """Accumulates annotations by annotator and item, merging units of the same item."""
     def __init__(self, missing: str):
         self.missing = missing
         self.out: dict = {}
 
     def bucket(self, annotator) -> dict:
+        """The ``{item: annotation}`` dict of one annotator."""
         return self.out.setdefault(str(annotator), {})
 
     def add(self, annotator, item, annotation, single: bool = False) -> None:
+        """Add a whole annotation; an empty one means finished (or is skipped with missing='skip')."""
         bucket = self.bucket(annotator)
         if annotation is None and single:
             return
@@ -35,10 +39,12 @@ class Collector:
         bucket[item] = annotation
 
     def add_all(self, annotator, annotations: Mapping) -> None:
+        """Add ``{item: annotation}`` for one annotator."""
         for item, annotation in annotations.items():
             self.add(annotator, item, annotation)
 
     def add_unit(self, annotator, item, unit) -> None:
+        """Add one unit to an item's annotation."""
         bucket = self.bucket(annotator)
         if not is_empty_unit(unit):
             bucket.setdefault(item, []).append(unit)
@@ -47,6 +53,7 @@ class Collector:
 
 
 def units_annotation(units, single: bool, extract, record):
+    """The annotation built from a list of units (a single label for single-label schemes)."""
     if units is None:
         return None
     extracted = [u for u in (extract(u, record) for u in units) if not is_empty_unit(u)]
@@ -59,6 +66,7 @@ def units_annotation(units, single: bool, extract, record):
 
 
 def cell_annotation(value, single: bool, cell, extract, record):
+    """The annotation read from one cell that holds it as text."""
     if value is None:
         return None
     if single:

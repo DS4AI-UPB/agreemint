@@ -1,3 +1,4 @@
+"""Style sheet of the audit page, for light and dark mode (internal)."""
 from __future__ import annotations
 
 from ..colors import palette
@@ -52,6 +53,7 @@ SERIES = 8
 
 
 def color_overrides(colors) -> str:
+    """CSS that replaces the series colors with the given ones."""
     if colors is None:
         return ""
     declarations = ";".join(f"--s{k + 1}:{c}" for k, c in enumerate(palette(colors)[:SERIES]))

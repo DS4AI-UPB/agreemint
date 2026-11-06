@@ -1,3 +1,10 @@
+"""
+Pairwise comparison of two annotators' units: every measure of `Agreement.pair`.
+
+`compare` tallies, item by item, the label sequences on the union of units, the matched units,
+the counts for detection, exact, lenient and per-field F1, and then computes the coefficients and,
+optionally, the bootstrap intervals.
+"""
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -5,22 +12,26 @@ from collections.abc import Sequence
 import numpy as np
 
 from . import coefficients as co
-from .bootstrap import f1_interval, kappa_interval
+from .bootstrap import DEFAULT_CONFIDENCE, f1_samples, interval, kappa_samples
 from .schemes import ItemUnits, Scheme
 from .utils import NAN, max_matching, mean_or_nan, sorted_keys, sorted_values
 
 __all__ = ["compare", "MISSING", "NOT_MARKED", "DEFAULT_SEED", "label_of", "as_coded"]
 
 MISSING = None
+# Category used for 'not marked' where a coefficient needs a value; the NUL character keeps it apart from any
+# real label.
 NOT_MARKED = "\0none"
 DEFAULT_SEED = 20261007
 
 
 def label_of(units: dict, identity):
+    """The label of a unit in ``units``, or `MISSING` if the annotator did not mark it."""
     return units[identity].cls if identity in units else MISSING
 
 
 def as_coded(values) -> list:
+    """Replace `MISSING` by the explicit category `NOT_MARKED`, for coefficients that need a value."""
     return [NOT_MARKED if v is MISSING else v for v in values]
 
 
@@ -37,18 +48,21 @@ class _Counts:
         self.tp = self.a = self.b = 0
 
     def add(self, tp: int, a: int, b: int) -> None:
+        """Add the shared and per-annotator counts of one item."""
         self.tp += tp
         self.a += a
         self.b += b
 
     def f1(self) -> float:
+        """F1 of the accumulated counts."""
         return co.f1(self.tp, self.a, self.b)
 
 
 class _PairTally:
-    def __init__(self, scheme: Scheme, span_modes: dict):
+    def __init__(self, scheme: Scheme, span_modes: dict, min_overlap: float = 0.0):
         self.scheme = scheme
         self.span_modes = span_modes
+        self.min_overlap = min_overlap
         self.universe = scheme.universe or frozenset()
         self.span_fields = scheme.span_identity
         self.fixed_positions = [i for i, f in enumerate(scheme.identity) if f not in scheme.spans]
@@ -60,8 +74,12 @@ class _PairTally:
         self.detection, self.exact, self.lenient = _Counts(), _Counts(), _Counts()
         self.elements = {f: _Counts() for f in scheme.fields}
         self.undirected_same = self.undirected_total = 0
+        self.ratings_a, self.ratings_b = [], []
 
+    # Add one item: label sequences on the union of units, detection and exact counts, matched units, per-field
+    # counts and, for span schemes, the lenient matching.
     def add(self, ua: ItemUnits, ub: ItemUnits) -> None:
+        """Add one item shared by the two annotators."""
         a, b = ua.units, ub.units
         self._add_label_sequences(a, b)
         common = set(a) & set(b)
@@ -94,6 +112,9 @@ class _PairTally:
             if va or vb:
                 seq_a.append(_joined(va))
                 seq_b.append(_joined(vb))
+        if self.scheme.rating is not None and unit_a.rating is not None and unit_b.rating is not None:
+            self.ratings_a.append(unit_a.rating)
+            self.ratings_b.append(unit_b.rating)
         if self.scheme.symmetric:
             self.undirected_total += 1
             self.undirected_same += unit_a.undirected_classes() == unit_b.undirected_classes()
@@ -106,6 +127,7 @@ class _PairTally:
     def _add_lenient(self, a: dict, b: dict) -> None:
         spans_a = [u for u in a.values() if u.has_span]
         spans_b = [u for u in b.values() if u.has_span]
+        # A maximum bipartite matching, so that the count does not depend on the order of the units.
         self.lenient.add(max_matching(spans_a, spans_b, self._overlapping), len(spans_a), len(spans_b))
 
     def _overlapping(self, u, v) -> bool:
@@ -114,7 +136,8 @@ class _PairTally:
         for f, p, q in zip(self.span_fields, u.spans, v.spans):
             if (p is None) != (q is None):
                 return False
-            if p is not None and not p.overlaps(q, self.span_modes.get(f, "text"), self.scheme.case_sensitive):
+            if p is not None and not p.overlaps(q, self.span_modes.get(f, "text"), self.scheme.case_sensitive,
+                                                self.min_overlap):
                 return False
         return True
 
@@ -136,6 +159,62 @@ def _kappa_metrics(t: _PairTally, degenerate: str, kappa: float) -> dict:
     return res
 
 
+def _ordered_label_metrics(t: _PairTally, degenerate: str) -> dict:
+    scheme = t.scheme
+    order = list(scheme.order) if scheme.order else None
+    # Weighted kappa and alpha need every label on the scale; a unit given two labels ("a|b") is left out.
+    pairs = [(x, y) for x, y in zip(t.matched_a, t.matched_b)
+             if order is None or (x in order and y in order)]
+    xa, xb = [x for x, _ in pairs], [y for _, y in pairs]
+    res = {}
+    if scheme.level == "ordinal":
+        for w in ("linear", "quadratic"):
+            res[f"label_weighted_kappa_{w}_matched"] = _or_nan(
+                lambda w=w: co.cohen_kappa(xa, xb, labels=order, weights=w, degenerate=degenerate), xa)
+    res["label_alpha_matched"] = _or_nan(lambda: co.krippendorff_alpha(
+        list(zip(xa, xb)), level=scheme.level, order=order, degenerate=degenerate), xa)
+    return res
+
+
+def _rating_metrics(t: _PairTally, degenerate: str) -> dict:
+    scheme, dims = t.scheme, t.scheme.rating_dims
+    a, b = np.array(t.ratings_a, dtype=float), np.array(t.ratings_b, dtype=float)
+    res = {}
+    if not len(a):
+        res[f"{scheme.rating}_rmse"] = NAN
+        res.update({f"{d}_{m}": NAN for d in dims for m in ("rmse", "alpha", "correlation")})
+    else:
+        diff = a - b
+        # RMSE over all dimensions together, as the RMSE_VA of DimABSA: sqrt(mean of squared distances).
+        res[f"{scheme.rating}_rmse"] = float(np.sqrt(np.mean((diff ** 2).sum(axis=1))))
+        for k, d in enumerate(dims):
+            res[f"{d}_rmse"] = float(np.sqrt(np.mean(diff[:, k] ** 2)))
+            res[f"{d}_alpha"] = co.krippendorff_alpha(list(zip(a[:, k], b[:, k])), level="interval",
+                                                      degenerate=degenerate)
+            res[f"{d}_correlation"] = _correlation(a[:, k], b[:, k])
+    if scheme.rating_range is not None:
+        res["continuous_f1"] = _continuous_f1(t, a, b)
+    return res
+
+
+def _correlation(x: np.ndarray, y: np.ndarray) -> float:
+    if len(x) < 2 or np.std(x) == 0 or np.std(y) == 0:
+        return NAN
+    return float(np.corrcoef(x, y)[0, 1])
+
+
+def _continuous_f1(t: _PairTally, a: np.ndarray, b: np.ndarray) -> float:
+    # Each matched unit counts 1 - d / d_max instead of 1, where d is the Euclidean distance of the two
+    # ratings and d_max the largest possible one; with one annotator as gold this is DimABSA's cF1.
+    low, high = t.scheme.rating_range
+    total = t.detection.a + t.detection.b
+    if not total:
+        return NAN
+    d_max = (high - low) * np.sqrt(len(t.scheme.rating_dims))
+    credit = np.clip(1.0 - np.sqrt(((a - b) ** 2).sum(axis=1)) / d_max, 0.0, 1.0).sum() if len(a) else 0.0
+    return float(2.0 * credit / total)
+
+
 def _structured_metrics(t: _PairTally, degenerate: str, detection: float) -> dict:
     scheme = t.scheme
     res = {"detection_f1": detection, "exact_f1": t.exact.f1()}
@@ -143,6 +222,8 @@ def _structured_metrics(t: _PairTally, degenerate: str, detection: float) -> dic
         ma, mb = t.matched_a, t.matched_b
         res["label_agreement_matched"] = _or_nan(lambda: co.observed_agreement(ma, mb), ma)
         res["label_kappa_matched"] = _or_nan(lambda: co.cohen_kappa(ma, mb, degenerate=degenerate), ma)
+        if scheme.level != "nominal":
+            res.update(_ordered_label_metrics(t, degenerate))
     if t.span_fields:
         res["lenient_f1"] = t.lenient.f1()
     if len(scheme.fields) > 1:
@@ -153,29 +234,69 @@ def _structured_metrics(t: _PairTally, degenerate: str, detection: float) -> dic
     if scheme.symmetric and scheme.directed:
         res["label_agreement_ignoring_direction"] = (
             t.undirected_same / t.undirected_total if t.undirected_total else NAN)
+    if scheme.rating is not None:
+        res.update(_rating_metrics(t, degenerate))
     return res
 
 
-def _interval_metrics(t: _PairTally, rounds: int, seed: int, degenerate: str) -> dict:
-    detection_ci = f1_interval(t.detection_items, rounds, seed, degenerate)
+def _interval_metrics(t: _PairTally, rounds: int, seed: int, degenerate: str, confidence: float) -> dict:
+    detection = interval(f1_samples(t.detection_items, rounds, seed, degenerate), confidence)
     if t.scheme.headline == "f1":
-        res = {"score_ci": detection_ci}
+        score = detection
     else:
-        res = {"score_ci": kappa_interval(t.kappa_items, rounds, seed, degenerate)}
-    if not t.scheme.single:
-        res["detection_f1_ci"] = detection_ci
+        score = interval(kappa_samples(t.kappa_items, rounds, seed, degenerate), confidence)
+    res = {}
+    for key, (ci, undefined) in (("score", score), ("detection_f1", detection)):
+        if key == "detection_f1" and t.scheme.single:
+            continue
+        res[f"{key}_ci"] = ci
+        # Resamples in which the statistic is undefined are left out of the interval; say how many.
+        if undefined:
+            res[f"{key}_ci_undefined"] = undefined
+    if confidence != DEFAULT_CONFIDENCE:
+        res["ci_level"] = confidence
     return res
 
 
 def compare(pairs: Sequence[tuple[ItemUnits, ItemUnits]], scheme: Scheme, *, degenerate: str = "nan",
-            bootstrap: int = 0, seed: int = DEFAULT_SEED, span_modes: dict | None = None) -> dict:
+            bootstrap: int = 0, seed: int = DEFAULT_SEED, span_modes: dict | None = None,
+            confidence: float = DEFAULT_CONFIDENCE, min_overlap: float = 0.0) -> dict:
+    """
+    Every pairwise measure for two annotators.
+
+    Parameters
+    ----------
+    pairs : list of (ItemUnits, ItemUnits)
+        The units of the two annotators on each item both finished.
+    scheme : Scheme
+        The annotation scheme.
+    degenerate : {"nan", "one"}
+        Value of a coefficient that is undefined because one category was used throughout.
+    bootstrap : int
+        Number of item resamples for the intervals (0: none).
+    seed : int
+        Seed of the bootstrap.
+    span_modes : dict, optional
+        ``{field: "offsets" or "text"}`` for the span fields.
+    confidence : float
+        Confidence level of the intervals.
+    min_overlap : float
+        Minimum overlap (intersection over union) for two spans to match leniently; 0 means any
+        overlap.
+
+    Returns
+    -------
+    dict
+        The measures listed in `Agreement.pair`.
+    """
     co.validate_degenerate(degenerate)
-    tally = _PairTally(scheme, span_modes or {})
+    tally = _PairTally(scheme, span_modes or {}, min_overlap)
     for ua, ub in pairs:
         tally.add(ua, ub)
 
     kappa = _or_nan(lambda: co.cohen_kappa(tally.kappa_a, tally.kappa_b, degenerate=degenerate), tally.kappa_a)
     detection = tally.detection.f1()
+    # Nobody marked anything on any shared item: detection F1 is undefined (or 1 with degenerate='one').
     if np.isnan(detection) and pairs:
         detection = co.undefined(True, degenerate)
     res = {
@@ -196,5 +317,5 @@ def compare(pairs: Sequence[tuple[ItemUnits, ItemUnits]], scheme: Scheme, *, deg
         res.update(_structured_metrics(tally, degenerate, detection))
     res["item_agreement"] = mean_or_nan(tally.item_equal)
     if bootstrap and len(pairs) >= 2:
-        res.update(_interval_metrics(tally, bootstrap, seed, degenerate))
+        res.update(_interval_metrics(tally, bootstrap, seed, degenerate, confidence))
     return res

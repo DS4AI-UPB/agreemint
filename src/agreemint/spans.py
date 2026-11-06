@@ -1,3 +1,4 @@
+"""Text spans: their normalized form, how they are compared and how they are read from many shapes."""
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -15,24 +16,47 @@ END_KEYS = ("end", "to", "end_char", "end_offset")
 
 
 def normalize_text(s, case_sensitive: bool) -> str:
+    """Collapse whitespace and, unless ``case_sensitive``, fold case."""
     return fold_case(squash_spaces(s), case_sensitive)
 
 
 def is_null_text(text) -> bool:
+    """Whether a string stands for an implicit (empty) span, such as ``""`` or ``"NULL"``."""
     return str(text).strip().lower() in NULL_STRINGS
 
 
 @dataclass(frozen=True)
 class Span:
+    """
+    A text span: its text, its character offsets, or both.
+
+    Parameters
+    ----------
+    text : str, optional
+        The span text.
+    start, end : int, optional
+        Character offsets, end exclusive.
+
+    Examples
+    --------
+    >>> s = Span("pizza", 4, 9)
+    >>> s.has_offsets, str(s)
+    (True, 'pizza[4,9]')
+    """
     text: str | None = None
     start: int | None = None
     end: int | None = None
 
     @property
     def has_offsets(self) -> bool:
+        """Whether both offsets are known."""
         return self.start is not None and self.end is not None
 
     def key(self, mode: str, case_sensitive: bool = False):
+        """
+        The value used to compare spans: ``(start, end)`` in ``"offsets"`` mode, the normalized text in
+        ``"text"`` mode.
+        """
         if mode == "offsets":
             if not self.has_offsets:
                 raise errors.span_without_offsets(self.text)
@@ -41,11 +65,49 @@ class Span:
             raise errors.span_without_text(self.start, self.end)
         return normalize_text(self.text, case_sensitive)
 
-    def overlaps(self, other: Span, mode: str, case_sensitive: bool = False) -> bool:
+    def overlaps(self, other: Span, mode: str, case_sensitive: bool = False, min_overlap: float = 0.0) -> bool:
+        """
+        Whether two spans overlap enough to match leniently.
+
+        Parameters
+        ----------
+        other : Span
+            The other span.
+        mode : {"offsets", "text"}
+            Compare character ranges, or sets of (normalized) tokens.
+        case_sensitive : bool
+            For text mode.
+        min_overlap : float
+            0 (default): any overlap. Otherwise the intersection over union of the two character ranges
+            (or token sets) must be at least this value.
+
+        Returns
+        -------
+        bool
+
+        Examples
+        --------
+        >>> Span("the pizza", 0, 9).overlaps(Span("pizza", 4, 9), "offsets")
+        True
+        >>> Span("the pizza", 0, 9).overlaps(Span("pizza", 4, 9), "offsets", min_overlap=0.6)
+        False
+        """
         if mode == "offsets":
-            return self.start < other.end and other.start < self.end
+            if not (self.start < other.end and other.start < self.end):
+                return False
+            if not min_overlap:
+                return True
+            # Overlap as intersection over union of the two character ranges.
+            shared = min(self.end, other.end) - max(self.start, other.start)
+            covered = max(self.end, other.end) - min(self.start, other.start)
+            return covered > 0 and shared / covered >= min_overlap
         mine = set(normalize_text(self.text, case_sensitive).split())
-        return bool(mine & set(normalize_text(other.text, case_sensitive).split()))
+        theirs = set(normalize_text(other.text, case_sensitive).split())
+        shared = mine & theirs
+        if not shared:
+            return False
+        # Without offsets, overlap is measured on the sets of tokens.
+        return not min_overlap or len(shared) / len(mine | theirs) >= min_overlap
 
     def __str__(self):
         if self.text is not None and self.has_offsets:
@@ -54,6 +116,22 @@ class Span:
 
 
 def to_span(value) -> Span | None:
+    """
+    Read a span from a string, a ``(start, end)`` or ``(text, start, end)`` tuple, a dict with keys
+    such as ``text``/``start``/``end``, or a `Span`.
+
+    Returns
+    -------
+    Span or None
+        ``None`` for an implicit span (empty, ``"NULL"``, or negative offsets).
+
+    Examples
+    --------
+    >>> to_span({"text": "pizza", "start": 4, "end": 9})
+    Span(text='pizza', start=4, end=9)
+    >>> to_span("NULL") is None
+    True
+    """
     if value is None or isinstance(value, Span):
         return value
     if isinstance(value, str):

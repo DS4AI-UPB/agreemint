@@ -1,3 +1,4 @@
+"""`peek`: show the structure of an unknown annotation file."""
 from __future__ import annotations
 
 import os
@@ -79,6 +80,23 @@ def _records(source, format, record, sheet) -> list:
 
 
 def peek(source, n: int = 1, *, format: str | None = None, record: str | None = None, sheet=None) -> str:
+    """
+    List every path in the first records of a file, with an example value.
+
+    Parameters
+    ----------
+    source : str, path, list or pandas.DataFrame
+        The file or records.
+    n : int
+        Number of records to show.
+    format, record, sheet
+        As in `read`.
+
+    Returns
+    -------
+    str
+        One line per path, for example ``label.0.0 = 0``; paths can be passed to `read` as they are.
+    """
     if isinstance(source, (str, os.PathLike)):
         fmt = format_of(os.fspath(source), format)
         if fmt in STANDOFF_FORMATS:

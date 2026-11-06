@@ -1,3 +1,9 @@
+"""
+The findings of the audit page: explicit rules that turn the numbers into sentences.
+
+The thresholds (a gap of 0.1, an annotator 0.15 below the others, pairs with fewer than 30 shared
+items, ...) are conventions, stated as such on the page.
+"""
 from __future__ import annotations
 
 import math
@@ -9,15 +15,22 @@ from .markup import escape, number
 __all__ = ["findings", "kappa_band"]
 
 INFO, WARN = "info", "warn"
+# Landis and Koch (1977) bands for kappa: upper bound and name (below 0 is 'poor').
 BANDS = [(0.2, "slight"), (0.4, "fair"), (0.6, "moderate"), (0.8, "substantial"), (1.0001, "almost perfect")]
+# Krippendorff's (2004) limits for alpha: reliable data, and data for tentative conclusions.
 ALPHA_RELIABLE, ALPHA_TENTATIVE = 0.8, 0.667
+# Gap between two measures reported as a detection, labeling or boundary problem; change between the first and
+# last block reported as drift; distance of an annotator's mean below the others.
 GAP, DRIFT, WEAK_ANNOTATOR = 0.1, 0.15, 0.15
+# High observed agreement with low kappa is reported as the kappa paradox (Feinstein and Cicchetti 1990).
 PARADOX_OBSERVED, PARADOX_KAPPA = 0.85, 0.5
+# Pairs that share fewer items are flagged; at most this many are listed.
 SMALL_SAMPLE, SHOWN_SMALL = 30, 6
 MIN_BLOCKS, MIN_ANNOTATORS = 3, 3
 
 
 def kappa_band(k: float) -> str:
+    """The Landis and Koch (1977) band of a kappa value, from "poor" to "almost perfect"."""
     if is_missing(k):
         return "undefined"
     if k < 0:
@@ -38,10 +51,12 @@ class _Context:
 
     @property
     def mean(self):
+        """Means over pairs."""
         return self.report.mean
 
     @property
     def scheme(self):
+        """The annotation scheme."""
         return self.ag.scheme
 
 
@@ -197,5 +212,6 @@ CHECKS = (_headline, _alpha, _detection_or_labelling, _boundaries, _kappa_parado
 
 
 def findings(ag, report=None, against=None, threshold=None) -> list[tuple[str, str]]:
+    """The list of ``(level, sentence)`` findings for an `Agreement` and its report."""
     context = _Context(ag, report or ag.report(bootstrap=0), against, threshold)
     return [finding for check in CHECKS for finding in check(context)]

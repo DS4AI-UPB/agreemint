@@ -1,15 +1,20 @@
+"""Result containers: `Metrics` (one comparison) and `Report` (all pairs and the whole data set)."""
 from __future__ import annotations
 
 import math
 
+from .bootstrap import DEFAULT_CONFIDENCE
 from .utils import NAN, nanmean, require, unique
 
 __all__ = ["Metrics", "Report", "format_value", "passes", "mean_over_pairs"]
 
 COUNT_KEYS = ("n_items", "units_a", "units_b")
+#: Keys that describe how intervals were computed; they are not averaged or listed as metrics.
+INTERVAL_KEYS = ("ci_level",)
 
 
 def format_value(v) -> str:
+    """Format a number, interval or dict of numbers with three decimals, as the printed results do."""
     if isinstance(v, float):
         return "nan" if math.isnan(v) else f"{v:.3f}"
     if isinstance(v, tuple) and len(v) == 2 and all(isinstance(x, float) for x in v):
@@ -19,14 +24,32 @@ def format_value(v) -> str:
     return repr(v)
 
 
+def ci_label(confidence: float) -> str:
+    """Label of an interval at the given confidence level, such as ``"95% CI"``."""
+    return f"{100 * confidence:g}% CI"
+
+
 def passes(score: float, threshold: float) -> bool | None:
+    """Whether a score reaches a threshold; ``None`` if the score is undefined."""
     return None if math.isnan(score) else bool(score >= threshold)
 
 
 def mean_over_pairs(pairs: dict) -> dict:
+    """
+    Mean of every numeric measure (and of every per-field dict) over pairs, ignoring ``nan``.
+
+    Parameters
+    ----------
+    pairs : dict
+        ``{(a, b): Metrics}``.
+
+    Returns
+    -------
+    dict
+    """
     metrics = list(pairs.values())
     mean = {}
-    for key in unique(k for m in metrics for k, v in m.items() if isinstance(v, float)):
+    for key in unique(k for m in metrics for k, v in m.items() if isinstance(v, float) and k not in INTERVAL_KEYS):
         mean[key] = nanmean(m[key] for m in metrics if isinstance(m.get(key), float))
     for key in unique(k for m in metrics for k, v in m.items() if isinstance(v, dict)):
         fields = unique(f for m in metrics for f in m.get(key, {}))
@@ -35,6 +58,17 @@ def mean_over_pairs(pairs: dict) -> dict:
 
 
 class Metrics(dict):
+    """
+    Results of one comparison: a dict whose keys can also be read as attributes.
+
+    Printing shows one measure per line, with its interval next to it when one was computed.
+
+    Examples
+    --------
+    >>> m = Metrics(score=0.5, n_items=3)
+    >>> m.score
+    0.5
+    """
     def __getattr__(self, name):
         try:
             return self[name]
@@ -45,31 +79,67 @@ class Metrics(dict):
         if len(self) <= 3:
             return "Metrics(" + ", ".join(f"{k}={format_value(v)}" for k, v in self.items()) + ")"
         width = max(len(k) for k in self)
-        lines = [f"  {k:<{width}}  {self._line(k, v)}" for k, v in self.items() if not k.endswith("_ci")]
+        lines = [f"  {k:<{width}}  {self._line(k, v)}" for k, v in self.items() if self._listed(k)]
         return "Metrics\n" + "\n".join(lines)
+
+    @staticmethod
+    def _listed(key) -> bool:
+        # Intervals are printed next to their statistic, not on lines of their own.
+        return not (key.endswith("_ci") or key.endswith("_ci_undefined") or key in INTERVAL_KEYS)
+
+    @property
+    def ci_label(self) -> str:
+        """Label of the intervals, such as ``"95% CI"``."""
+        return ci_label(self.get("ci_level", DEFAULT_CONFIDENCE))
 
     def _line(self, key, value) -> str:
         if isinstance(value, list):
             return f"{len(value)} entries"
         text = value if isinstance(value, str) else format_value(value)
         interval = self.get(f"{key}_ci")
-        return text if interval is None else f"{text}   95% CI {format_value(interval)}"
+        if interval is None:
+            return text
+        undefined = self.get(f"{key}_ci_undefined")
+        note = f" ({undefined} undefined resamples left out)" if undefined else ""
+        return f"{text}   {self.ci_label} {format_value(interval)}{note}"
 
 
 class Report:
+    """
+    Results for all pairs of annotators, their means and the coefficients over all annotators.
+
+    Attributes
+    ----------
+    agreement : Agreement
+        The object the report was computed from.
+    pairs : dict
+        ``{(a, b): Metrics}`` for every pair that shares items.
+    mean : Metrics
+        Mean of each measure over the pairs.
+    dataset : Metrics
+        Krippendorff's alpha and Fleiss' kappa over all annotators (when defined for the scheme) and
+        the number of items every annotator finished.
+    """
     def __init__(self, agreement, pairs: dict, mean: Metrics, dataset: Metrics):
         self.agreement, self.pairs, self.mean, self.dataset = agreement, pairs, mean, dataset
 
     @property
     def scheme(self):
+        """The annotation scheme of the report."""
         return self.agreement.scheme
 
     def to_dict(self) -> dict:
+        """The report as nested plain dicts (scheme, annotators, pairs, mean, dataset)."""
         return {"scheme": self.scheme.name, "annotators": self.agreement.annotators,
                 "pairs": {f"{a} vs {b}": dict(m) for (a, b), m in self.pairs.items()},
                 "mean": dict(self.mean), "dataset": dict(self.dataset)}
 
     def to_frame(self):
+        """
+        One row per pair as a pandas data frame; per-field dicts and intervals are spread over columns.
+
+        Requires pandas.
+        """
         pd = require("pandas", "Report.to_frame", "pandas")
         return pd.DataFrame([self._flat_row(a, b, m) for (a, b), m in self.pairs.items()])
 

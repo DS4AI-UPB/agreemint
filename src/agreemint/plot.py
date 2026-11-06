@@ -1,3 +1,9 @@
+"""
+Publication figures with matplotlib (``pip install "agreemint[plot]"``).
+
+Each function draws on a given ``ax`` or on a new figure, can save it with ``save=``, and returns the
+axes. `figures` writes all figures that apply to a data set, as `Agreement.figures` does.
+"""
 from __future__ import annotations
 
 import math
@@ -18,6 +24,7 @@ PALETTE = DEFAULT_COLORS
 SEQUENTIAL = DEFAULT_RAMP
 INK, INK_2, INK_3, GRID = "#0b0b0b", "#52514e", "#8a8984", "#e6e5e1"
 FORMATS = ("pdf", "png", "svg")
+# Keep text as text (TrueType in PDF, real text in SVG) so figures can be edited and searched.
 EDITABLE_TEXT = {"pdf.fonttype": 42, "ps.fonttype": 42, "svg.fonttype": "none"}
 ELEMENT_METRICS = (("detection F1", "detection_f1"), ("label agreement, matched", "label_agreement_matched"),
                    ("exact tuple F1", "exact_f1"), ("lenient F1", "lenient_f1"))
@@ -91,6 +98,25 @@ def _pair_matrix(ag, metric):
 
 def pairwise(ag, metric: str = "score", *, ax=None, vmin: float | None = None, vmax: float = 1.0, ramp=None,
              save=None):
+    """
+    Heatmap of a pairwise measure for every pair of annotators.
+
+    Parameters
+    ----------
+    ag : Agreement
+    metric : str
+        Any numeric key of `Agreement.pair`, such as ``"score"`` or ``"detection_f1"``.
+    ax : matplotlib.axes.Axes, optional
+    vmin, vmax : float
+        Color scale limits (``vmin`` defaults to ``min(0, lowest value)``).
+    ramp : list of colors, optional
+    save : str or path, optional
+        File to save the figure to.
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+    """
     stops = _ramp_stops(ramp)
     names = [str(n) for n in ag.annotators]
     k = len(names)
@@ -115,6 +141,25 @@ def pairwise(ag, metric: str = "score", *, ax=None, vmin: float | None = None, v
 
 def confusion(ag, a=None, b=None, *, matched: bool = False, normalize: bool = False, ax=None, ramp=None,
               save=None):
+    """
+    Heatmap of the label confusion matrix, with "not marked" as a category.
+
+    Parameters
+    ----------
+    ag : Agreement
+    a, b : hashable, optional
+        Two annotators, or neither to pool all pairs.
+    matched : bool
+        Only units both annotators marked.
+    normalize : bool
+        Divide each row by its total.
+    ax, ramp, save
+        As in `pairwise`.
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+    """
     stops = _ramp_stops(ramp)
     matrix, labels = ag.confusion(a, b, matched=matched)
     if normalize:
@@ -150,6 +195,24 @@ def _element_values(ag, a, b) -> dict:
 
 
 def elements(ag, a=None, b=None, *, ax=None, colors=None, save=None):
+    """
+    Bar chart of agreement by field and by stage: element F1 of each field, detection F1, label
+    agreement on matched units, exact-tuple F1 and lenient F1.
+
+    Parameters
+    ----------
+    ag : Agreement
+    a, b : hashable, optional
+        Two annotators, or neither for means over pairs.
+    ax, save
+        As in `pairwise`.
+    colors : list of colors, optional
+        The first color fills the bars.
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+    """
     values = _element_values(ag, a, b)
     if not values:
         raise errors.elements_need_structure()
@@ -184,6 +247,27 @@ def _plot_threshold(ax, threshold):
 
 def blocks(ag, reference, block_size: int, *, metric: str = "score", threshold: float | None = None, ax=None,
            colors=None, save=None):
+    """
+    Line chart of each annotator's agreement with a reference over consecutive blocks of items.
+
+    Parameters
+    ----------
+    ag : Agreement
+    reference : hashable
+        The reference annotator.
+    block_size : int
+        Items per block.
+    metric : str
+        Measure to plot (default the headline score).
+    threshold : float, optional
+        Drawn as a dashed line.
+    ax, colors, save
+        As in `elements`.
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+    """
     colors = palette(colors)
     results = ag.against(reference, block_size=block_size, bootstrap=0)
     ax = _axes(ax, (6.5, 3.2))
@@ -240,6 +324,13 @@ def _figure_jobs(ag, reference, block_size, threshold, colors, ramp) -> list[tup
 
 def figures(ag, outdir="agreemint_figures", *, format="pdf", reference=None, block_size: int | None = None,
             threshold: float | None = None, colors=None, ramp=None, dpi: int = 300) -> list[Path]:
+    """
+    Write every figure that applies to a data set; see `Agreement.figures`.
+
+    Returns
+    -------
+    list of pathlib.Path
+    """
     plt = _pyplot()
     formats = _formats(format)
     palette(colors)

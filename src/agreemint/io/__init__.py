@@ -1,3 +1,4 @@
+"""Reading annotation files: `read`, `peek` and the format helpers."""
 from .formats import bio_to_spans, parse_acat, parse_compact
 from .peek import peek
 from .presets import PRESETS

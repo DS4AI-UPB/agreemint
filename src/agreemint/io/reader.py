@@ -1,3 +1,4 @@
+"""The `read` function: from annotation files to ``{annotator: {item: annotation}}``."""
 from __future__ import annotations
 
 import glob
@@ -61,6 +62,83 @@ def read(source, scheme=None, *, item=None, annotator=None, units=None, fields=N
          recode: Mapping | None = None, where: Callable | None = None, text=None, record=None,
          sheet=None, tags=None, format: str | None = None, preset: str | None = None,
          missing: str = "empty") -> dict:
+    """
+    Read annotations from files, folders, data frames or lists of records.
+
+    The arguments name where each value is in the data; which of them are given selects the layout.
+
+    * Long format, one row or record per unit: ``item``, ``annotator`` and ``fields``.
+    * Nested, one record per item with a list of units: ``units`` (a path to the list).
+    * Grouped, one block per annotator inside each record (as in Label Studio exports): ``group``.
+    * Wide, one column per annotator: ``annotator_columns``.
+    * One file per annotator: a dict ``{annotator: path}``, a list of paths or a glob pattern.
+
+    Parameters
+    ----------
+    source : str, path, dict, list, glob pattern or pandas.DataFrame
+        What to read. The format follows from the file extension (CSV, TSV, JSON, JSON Lines, XML,
+        Excel, Parquet, CoNLL) or is a folder of brat standoff files.
+    scheme : Scheme or str, optional
+        The annotation scheme; tells which fields to read.
+    item : str or callable, optional
+        Path of the item id (guessed from common names if not given).
+    annotator : str or callable, optional
+        Path of the annotator name (guessed if not given).
+    units : str or callable, optional
+        Path of the list of units inside a record.
+    fields : dict, optional
+        ``{field: path}`` for each scheme field. A span may be a ``(text, start, end)`` triple of paths,
+        any of them None. Paths are column names, dotted paths into nested JSON (``"value.labels.0"``),
+        XML attributes (``"@polarity"``) or functions of the record.
+    group : str, optional
+        Path of the per-annotator blocks inside each record.
+    annotator_columns : list of str or dict, optional
+        Columns holding one annotator's annotation each (wide format).
+    parse : {"json", "acsa", "clause", "atsa", "aste"} or callable, optional
+        How to read a cell that holds a whole annotation as text.
+    sep : str, optional
+        Separator of several labels in one cell.
+    recode : dict, optional
+        ``{field: {old: new}}`` or ``{field: function}``, applied to the values read.
+    where : callable, optional
+        Keep only the records for which it returns True.
+    text : str, optional
+        Path of the item text, used to fill in span text when a file gives only offsets.
+    record : str, optional
+        Path of the records inside a JSON or XML file (an XPath for XML).
+    sheet : str or int, optional
+        Excel sheet.
+    tags : tuple, optional
+        ``(tokens, tags)`` paths (or CoNLL columns) for BIO-tagged token sequences.
+    format : str, optional
+        Override the format guessed from the extension.
+    preset : {"label_studio", "doccano", "prodigy", "semeval2014", "semeval2016", "compact", "acat"}
+        Fill in the paths of a known tool or format; explicit arguments override it.
+    missing : {"empty", "skip"}
+        Whether an empty annotation means "finished, nothing to mark" (default) or "not done".
+
+    Returns
+    -------
+    dict
+        ``{annotator: {item: annotation}}``, ready for `Agreement`.
+
+    Raises
+    ------
+    ReadError
+        When a path is not found; the message lists the paths the record does have.
+
+    See Also
+    --------
+    peek : show the paths and values of an unknown file.
+    Agreement.read : read and build the `Agreement` in one step.
+
+    Examples
+    --------
+    >>> rows = [{"doc": 1, "who": "a", "label": "x"}, {"doc": 1, "who": "b", "label": "y"}]
+    >>> from agreemint import labels
+    >>> read(rows, labels(), item="doc", annotator="who", fields={"label": "label"})
+    {'a': {1: 'x'}, 'b': {1: 'y'}}
+    """
     check_choice("missing", missing, MISSING_MODES)
     opts = _with_preset(dict(item=item, annotator=annotator, units=units, fields=fields, group=group,
                              annotator_columns=annotator_columns, parse=parse, sep=sep, recode=recode,

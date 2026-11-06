@@ -1,3 +1,4 @@
+"""Standoff and compact formats: CoNLL, brat, BIO tags and the compact ABSA strings (internal)."""
 from __future__ import annotations
 
 import re
@@ -31,10 +32,12 @@ class _Sentences:
         self.tokens, self.tags, self.sentence_id = [], [], None
 
     def add(self, token, tag):
+        """Add one token line to the current sentence."""
         self.tokens.append(token)
         self.tags.append(tag)
 
     def flush(self):
+        """Close the current sentence, if any."""
         if self.tokens:
             self.out[self._key()] = bio_to_spans(self.tokens, self.tags)
         self._reset()
@@ -63,6 +66,7 @@ def _is_comment(line: str, columns: list[str], tag_column: int, sentences: _Sent
 
 
 def read_conll(path, tags) -> dict:
+    """Read a CoNLL file with BIO-style tags as ``{sentence id: spans}``."""
     token_column, tag_column = tags if tags is not None else DEFAULT_CONLL_COLUMNS
     sentences = _Sentences()
     with open(path, encoding="utf-8-sig") as fh:
@@ -112,6 +116,7 @@ def _brat_document(path: Path, relations: bool) -> list:
 
 
 def read_brat(directory, scheme) -> dict:
+    """Read a folder of brat ``.ann`` files as ``{document: entities or relations}``."""
     relations = scheme is not None and "relation" in scheme.fields
     files = sorted(Path(directory).glob("*.ann"))
     if not files:
@@ -119,6 +124,7 @@ def read_brat(directory, scheme) -> dict:
     return {f.stem: _brat_document(f, relations) for f in files}
 
 
+# Character offset of each token in the text obtained by joining the tokens with single spaces.
 def _token_starts(tokens: Sequence[str]) -> list[int]:
     starts, position = [], 0
     for token in tokens:
@@ -127,6 +133,7 @@ def _token_starts(tokens: Sequence[str]) -> list[int]:
     return starts
 
 
+# 'B-PER' -> ('B', 'PER'); 'O' -> ('O', '').
 def _split_tag(tag) -> tuple[str, str]:
     tag = str(tag)
     prefix, _, kind = tag.partition("-") if "-" in tag else (tag, "", "")
@@ -134,6 +141,27 @@ def _split_tag(tag) -> tuple[str, str]:
 
 
 def bio_to_spans(tokens: Sequence[str], tags: Sequence[str], *, char_offsets: bool = True) -> list[tuple]:
+    """
+    Turn tokens and BIO, IOB1, BIOES or BILOU tags into ``(span, type)`` tuples.
+
+    Parameters
+    ----------
+    tokens : sequence of str
+    tags : sequence of str
+        One tag per token, such as ``"B-PER"``, ``"I-PER"`` or ``"O"``.
+    char_offsets : bool
+        Give spans as ``(text, start, end)`` with character offsets in the text obtained by joining
+        the tokens with spaces; otherwise as text only.
+
+    Returns
+    -------
+    list of tuple
+
+    Examples
+    --------
+    >>> bio_to_spans(["Maria", "Pop", "works"], ["B-PER", "I-PER", "O"])
+    [(('Maria Pop', 0, 9), 'PER')]
+    """
     if len(tokens) != len(tags):
         raise errors.tokens_tags_mismatch(len(tokens), len(tags))
     starts = _token_starts(tokens)
@@ -152,11 +180,13 @@ def bio_to_spans(tokens: Sequence[str], tags: Sequence[str], *, char_offsets: bo
         if prefix == "O" or not kind:
             current = close()
             continue
+        # A new span starts at B (or S/U), at an I without an open span (IOB1), or when the type changes.
         if prefix in BEGIN or current is None or current[2] != kind:
             current = close()
             current = [k, k, kind]
         else:
             current[1] = k
+        # S/U tags are one-token spans and E/L tags end the open span (BIOES, BILOU).
         if prefix in SINGLE_TOKEN or prefix in LAST_TOKEN:
             current = close()
     close()
@@ -202,6 +232,17 @@ def _span_tuples(task: str, s: str) -> list[tuple]:
 
 
 def parse_compact(task: str, s: str | None) -> list[tuple]:
+    """
+    Parse one cell of the compact ACAT export into tuples.
+
+    ACSA cells read ``"food: positive; price: negative"`` (with an optional third part, the implicit
+    flag); ATSA cells ``"pizza [4, 9]: positive"``; ASTE cells name two spans before the polarity.
+
+    Examples
+    --------
+    >>> parse_compact("atsa", "pizza [4, 9]: positive; service [28, 35]: negative")
+    [(('pizza', 4, 9), 'positive'), (('service', 28, 35), 'negative')]
+    """
     task = task.lower()
     if task not in COMPACT_TASKS:
         raise errors.unknown_name("compact-format task", task, COMPACT_TASKS)

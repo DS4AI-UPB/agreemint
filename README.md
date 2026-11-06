@@ -210,6 +210,8 @@ neighbouring colours differ in lightness as well as hue.
 |---|---|---|
 | One label per item | `am.labels()`; `cohen`, `alpha`, `fleiss`, `gwet_ac1` | The classic case |
 | Ordered labels (Likert, ratings) | `am.labels(order=[...])`; `weighted_kappa`, `alpha` | Near misses count as partial agreement |
+| More than three polarities | any labels work; for an ordered scale `am.aste(polarities=[...])` | Adds weighted kappa and ordinal alpha on matched units |
+| Valence-arousal scores (DimABSA) | `am.dimasr()`, `am.dimaste()`, `am.dimasqp()`; `rating_alpha` | RMSE, interval alpha, correlation and continuous F1 on matched units |
 | One label dominates | `gwet_ac1` next to kappa | Kappa collapses when one category dominates (the "kappa paradox") |
 | Several labels per item | `am.multilabel(labels)` | Gives kappa true negatives over the label set |
 | Spans without labels (ATE, OTE, highlighting) | `am.ate()`, `am.spans(typed=False)`; `f1` | No true negatives: kappa is undefined, pairwise F1 is not |
@@ -219,6 +221,7 @@ neighbouring colours differ in lightness as well as hue.
 | Relations | `am.relations()` | Unordered pairs; direction and argument types checked separately |
 | More than two annotators | `alpha()`; `fleiss()` | Alpha allows missing items; Fleiss needs items everyone did |
 | Against a gold standard or lead | `against(ref, block_size=, threshold=)` | Pass/fail, intervals, learning and drift |
+| Uncertainty over all annotators | `alpha_interval()`, `fleiss_interval()` | Item bootstrap intervals for alpha and Fleiss' kappa |
 | What to adjudicate | `disagreements(a, b)` | Units only one marked, and labels that differ |
 
 ## Schemes
@@ -237,6 +240,25 @@ neighbouring colours differ in lightness as well as hue.
 | `aste()` | aspect, opinion, polarity | aspect + opinion | polarity | kappa |
 | `tasd()` | aspect, category, polarity | aspect + category | polarity | kappa |
 | `asqp()` / `acos()` | aspect, category, polarity, opinion | aspect + category + opinion | polarity | kappa |
+| `dimasr()` | aspect, va | aspect span | (valence-arousal rating) | F1 |
+| `dimaste()` | aspect, opinion, va | aspect + opinion | (valence-arousal rating) | F1 |
+| `dimasqp()` | aspect, category, opinion, va | aspect + category + opinion | (valence-arousal rating) | F1 |
+
+Polarities are ordinary labels, so any set works (`"conflict"`, `"mixed"`, five classes, ...). Presets with a
+polarity take `polarities=[...]` to make it an ordered scale:
+
+```python
+five = ["very negative", "negative", "neutral", "positive", "very positive"]
+ag = am.Agreement(data, am.aste(polarities=five))
+ag.pair("A", "B")       # adds label_weighted_kappa_*_matched and label_alpha_matched
+```
+
+The DimABSA presets (SemEval-2026 Task 3) read valence-arousal scores written as `"7.50#6.25"` (or as numbers, a
+pair or a dict) and the `Aspect`/`Category`/`Opinion`/`VA` keys of the DimABSA files. Ratings of matched units
+are compared with `va_rmse` (the RMSE of DimABSA), `valence_*` and `arousal_*` RMSE, interval alpha and
+correlation, and `continuous_f1`, which equals DimABSA's cF1 when one annotator is taken as gold.
+`ag.rating_alpha()` gives interval alpha over all annotators. Any scheme can have a rating:
+`am.tuples(fields, rating="intensity", rating_dims=("intensity",), rating_range=(1, 5))`.
 
 A tuple can be positional (in the order above), a dict keyed by field name (common aliases such as `sentiment`,
 `target` and `head_category` are understood), or, for one-field schemes, the bare value. A span is text
@@ -259,19 +281,28 @@ am.Agreement(data, events).report()
 |---|---|
 | Data | `Agreement(data, scheme)`, `Agreement.read(source, scheme, ...)`, `Agreement.from_long(records, scheme)`; `.annotators`, `.items` |
 | Files | `am.read(source, scheme, item=, annotator=, units=, fields=, group=, annotator_columns=, preset=, ...)`, `am.peek(source)` |
-| One number | `.score`, `.cohen` (`.kappa`), `.weighted_kappa`, `.scott_pi`, `.gwet_ac1`, `.observed`, `.f1(kind=)`, `.macro_f1`, `.label_kappa`, `.element_f1`, `.alpha(level=)`, `.fleiss` |
+| One number | `.score`, `.cohen` (`.kappa`), `.weighted_kappa`, `.scott_pi`, `.gwet_ac1`, `.observed`, `.f1(kind=)`, `.macro_f1`, `.label_kappa`, `.element_f1`, `.alpha(level=)`, `.fleiss`, `.rating_alpha(dim=)` |
+| Intervals | `Agreement(..., bootstrap=1000, seed=, confidence=0.95)`; `.alpha_interval()`, `.fleiss_interval()` |
 | Every metric | `.pair(a, b)`, `.pairs()`, `.report()` (`str`, `.to_dict()`, `.to_frame()`) |
 | Reference annotator | `.against(reference, block_size=, threshold=)` |
 | Disagreement | `.disagreements(a, b)`, `.confusion(a, b, matched=)` |
 | Reports and figures | `.audit(path, reference=, block_size=, threshold=, colors=, ramp=)`; `.figures(outdir, format="pdf", colors=, ramp=)`; `agreemint.plot`: `pairwise`, `confusion`, `elements`, `blocks` |
 | Colours | `am.set_colors(colors=, ramp=)`, `am.reset_colors()`; `agreemint.colors.to_hex` |
-| Schemes | `labels`, `multilabel`, `spans`, `relations`, `tuples`, `acsa`, `acd`, `atsa`, `ate`, `ote`, `aope`, `aste`, `tasd`, `asqp`/`acos`; `Scheme(...)`, `.with_(...)` |
+| Schemes | `labels`, `multilabel`, `spans`, `relations`, `tuples`, `acsa`, `acd`, `atsa`, `ate`, `ote`, `aope`, `aste`, `tasd`, `asqp`/`acos`, `dimasr`, `dimaste`, `dimasqp`; `Scheme(...)`, `.with_(...)` |
 | Coefficients on plain labels | `cohen_kappa`, `scott_pi`, `bennett_s`, `gwet_ac1`, `fleiss_kappa`, `krippendorff_alpha`, `observed_agreement`, `f1`, `macro_f1` |
 | File helpers | `agreemint.io`: `read_records`, `read_labels`, `parse_compact`, `bio_to_spans`, `PRESETS` |
 | Errors | `am.AgreemintError`; specific classes and messages in `agreemint.errors` |
 
 Called without annotators, the one-number methods average over every pair; with `a` and `b`, they compare those
 two. Every method compares two annotators on the items both finished.
+
+Every function and class has a docstring, so `help(am.Agreement.pair)` (or `am.read?` in Jupyter) explains its
+arguments and results. An HTML API reference is built from the docstrings with Sphinx:
+
+```bash
+pip install -e ".[docs]"
+sphinx-build -b html docs docs/_build/html
+```
 
 ## Conventions
 
@@ -284,9 +315,11 @@ two. Every method compares two annotators on the items both finished.
 * **Several labels on one unit** (two sentiments for one category) are kept as a combined label
   (`negative|positive`), so no annotation silently replaces another.
 * **Lenient F1** uses a maximum matching between overlapping spans with the same label, so the result does not
-  depend on the order of the tuples.
+  depend on the order of the tuples. `Agreement(..., min_overlap=0.5)` requires an intersection over union of at
+  least 0.5 instead of any overlap.
 * **Intervals** are percentile bootstrap intervals over items (1000 resamples, fixed seed), so the same data
-  always give the same interval.
+  always give the same interval. Resamples in which a statistic is undefined are left out, and their number is
+  reported (`score_ci_undefined`); `confidence=` changes the level.
 * **Errors** raised by agreemint subclass `am.AgreemintError` as well as the matching built-in exception
   (`ValueError`, `KeyError`, `TypeError`, `ImportError`), so `except ValueError` keeps working. Their messages
   live in `agreemint.errors`.
@@ -295,8 +328,10 @@ two. Every method compares two annotators on the items both finished.
 
 The test suite checks agreemint against published examples (Krippendorff's 2011 reliability data at all four
 levels of measurement; Fleiss' 1971 table) and against scikit-learn, statsmodels and the `krippendorff` package
-on random data. The ACSA, ATSA and ASTE metrics, bootstrap intervals included, reproduce those of the ACAT
-annotation tool that agreemint was extracted from.
+on random data, on a sample of real crowd span annotation (TOXICSPANS, CC0; see `tests/data/toxic_spans`), and
+the docstring examples. The ACSA, ATSA and ASTE metrics, bootstrap intervals included, reproduce those of the ACAT
+annotation tool that agreemint was extracted from, and continuous F1 reproduces the cF1 of the official DimABSA
+evaluation script.
 
 ## Citation
 

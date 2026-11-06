@@ -52,7 +52,7 @@ def test_scheme_validation():
     with pytest.raises(ValueError):
         am.Scheme(fields=("a", "b"), label="b", identity=("a", "b"))
     with pytest.raises(ValueError):
-        am.Scheme(fields=("a",), label="a", level="ordinal")
+        am.Scheme(fields=("a",), level="ordinal")               # an ordered scale needs a label field
     with pytest.raises(ValueError):
         am.acsa(categories=[("food", "extra")])
 

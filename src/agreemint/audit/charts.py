@@ -1,3 +1,4 @@
+"""Inline SVG charts of the audit page (internal)."""
 from __future__ import annotations
 
 import math
@@ -36,6 +37,7 @@ def _empty_cell(x0, y0, size) -> str:
 
 
 def heatmap(rows, cols, values, *, lo=0.0, hi=1.0, fmt=number, tip=None, cell=54, label_w=None, stops=None) -> str:
+    """An SVG heatmap of a matrix of values, with a tooltip per cell."""
     stops = stops or DEFAULT_RAMP
     label_w = label_w or min(170, 12 + 7 * max([len(str(r)) for r in rows] + [4]))
     longest = max([len(shorten(c, TICK_LABEL)) for c in cols] + [4])
@@ -79,6 +81,7 @@ def _bar(label, value, label_w, bar_w, y) -> str:
 
 
 def bars(items, *, width=560) -> str:
+    """An SVG horizontal bar chart of ``(label, value)`` pairs on a 0-1 scale."""
     label_w = min(230, 14 + 7 * max(len(k) for k, _ in items))
     bar_w, row = width - label_w - 60, 30
     height = row * len(items) + 26
@@ -106,13 +109,16 @@ class _LinePlot:
         self.hi = 1.0
 
     def x(self, i) -> float:
+        """Horizontal position of block ``i``."""
         return self.LEFT + (self.plot_w * (i / (self.n - 1)) if self.n > 1 else self.plot_w / 2)
 
     def y(self, v) -> float:
+        """Vertical position of value ``v``."""
         span = self.hi - self.lo if self.hi > self.lo else 1
         return self.TOP + self.plot_h * (1 - (v - self.lo) / span)
 
     def axes(self, xlabel) -> list[str]:
+        """Grid lines, ticks and axis label."""
         left, right = self.LEFT, self.LEFT + self.plot_w
         out = [f'<line class="grid" x1="{left}" x2="{right}" y1="{self.y(g)}" y2="{self.y(g)}"/>'
                f'<text class="tick" x="{left - 6}" y="{self.y(g)}" text-anchor="end" dominant-baseline="middle">'
@@ -124,11 +130,13 @@ class _LinePlot:
         return out
 
     def threshold(self, threshold) -> str:
+        """The dashed threshold line and its label."""
         left, right, y = self.LEFT, self.LEFT + self.plot_w, self.y(threshold)
         return (f'<line class="threshold" x1="{left}" x2="{right}" y1="{y}" y2="{y}"/>'
                 f'<text class="muted" x="{right - 4}" y="{y + 13}" text-anchor="end">threshold {threshold:g}</text>')
 
     def series(self, name, ys, color, label_end: bool) -> list[str]:
+        """The line, points and end label of one annotator."""
         points = [(i, self.x(i), self.y(v), v) for i, v in enumerate(ys) if not is_missing(v)]
         if not points:
             return []
@@ -153,6 +161,7 @@ def _legend(names, n_colors) -> str:
 
 
 def lines(series: dict, *, threshold=None, width=640, height=260, xlabel="block", n_colors=SERIES) -> str:
+    """An SVG line chart of one series per annotator over blocks, with an optional threshold."""
     plot = _LinePlot(series, threshold, width, height)
     body = plot.axes(xlabel)
     if threshold is not None:

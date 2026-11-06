@@ -1,3 +1,10 @@
+"""
+Presets of `read` for annotation tools and formats.
+
+Each preset is a function of the scheme that returns the layout arguments of `read` (paths of the item,
+the annotator, the units and the fields) for Label Studio, doccano, Prodigy, the SemEval 2014 and 2016
+ABSA XML formats and the compact export of ACAT.
+"""
 from __future__ import annotations
 
 from .formats import COMPACT_TASKS

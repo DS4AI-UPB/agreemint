@@ -1,3 +1,4 @@
+"""The layouts of `read`: long, nested, grouped, wide and tagged records (internal)."""
 from __future__ import annotations
 
 import os
@@ -69,6 +70,7 @@ class _RecordsReader:
         return item
 
     def read(self) -> None:
+        """Read every record of one source into the collector."""
         if self.opts["annotator_columns"] is not None:
             self._read_wide()
             return
@@ -111,7 +113,10 @@ class _RecordsReader:
         return str(annotator)
 
     def _read_record(self, record, item) -> None:
+        # The arguments given select the layout: token/tag columns, per-annotator blocks, a list of units inside
+        # the record, or (by default) one unit per record.
         tags = self.opts["tags"]
+        # Integer tags are CoNLL column numbers, handled when the file is opened, not per record.
         if tags is not None and not isinstance(tags[0], int):
             self._read_tags(record, item, tags)
         elif self.opts["group"] is not None:
@@ -160,6 +165,7 @@ def _records(src, opts) -> list:
 
 
 def read_source(src, name, scheme, opts: dict, collector: Collector) -> None:
+    """Read one source (file, folder, data frame or list of records) into the collector."""
     file_name = None
     if isinstance(src, str):
         file_name = _file_name(src)

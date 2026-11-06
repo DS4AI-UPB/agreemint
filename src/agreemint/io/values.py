@@ -1,3 +1,4 @@
+"""Cleaning cell values (internal)."""
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -20,6 +21,7 @@ def _unwrap_scalar(v):
 
 
 def clean(v):
+    """None for empty or missing cells, stripped strings, plain Python numbers."""
     if v is None or is_nan(v):
         return None
     if isinstance(v, str):
@@ -33,6 +35,7 @@ def clean(v):
 
 
 def to_offset(v, field: str) -> int | None:
+    """A character offset as int, or None; raise `ReadError` for values that are not numbers."""
     v = clean(v)
     if v is None:
         return None
@@ -43,4 +46,5 @@ def to_offset(v, field: str) -> int | None:
 
 
 def is_empty_unit(u) -> bool:
+    """Whether a unit read from a file has no value at all (a row recording 'nothing marked')."""
     return isinstance(u, Mapping) and all(v is None for v in u.values())

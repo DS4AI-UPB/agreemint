@@ -1,3 +1,4 @@
+"""The agreemint wordmark as inline SVG (internal)."""
 from __future__ import annotations
 
 __all__ = ["LOGO", "logo_svg"]
@@ -31,6 +32,7 @@ def _runs(row: str) -> list[tuple[int, int, str]]:
 
 
 def logo_svg() -> str:
+    """The wordmark as an SVG string built from its pixel rows."""
     paths: dict[str, list[str]] = {pixel: [] for pixel in COLORS}
     for r, row in enumerate(WORDMARK):
         for start, length, pixel in _runs(row):

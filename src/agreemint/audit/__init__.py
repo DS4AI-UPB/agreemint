@@ -1,3 +1,4 @@
+"""The HTML audit page."""
 from .findings import findings, kappa_band
 from .page import audit_html
 

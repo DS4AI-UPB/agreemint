@@ -1,3 +1,4 @@
+"""The `Agreement` class: all agreement measures for one set of annotations and one scheme."""
 from __future__ import annotations
 
 from collections.abc import Hashable, Mapping
@@ -8,6 +9,7 @@ import numpy as np
 
 from . import coefficients as co
 from . import errors
+from .bootstrap import DEFAULT_CONFIDENCE, interval, item_samples
 from .compare import DEFAULT_SEED, MISSING, as_coded, compare, label_of
 from .metrics import Metrics, Report, mean_over_pairs, passes
 from .schemes import ItemUnits, Scheme, resolve_scheme
@@ -25,15 +27,25 @@ class Agreement:
 
     Parameters
     ----------
-    data : ``{annotator: {item: annotation}}``, or an iterable of ``(annotator, item, annotation)``.
-        An item's annotation is a label (``am.labels()``) or a list of tuples / dicts / values (every
-        other scheme). ``[]`` means "finished, nothing to mark"; ``None`` or a missing item means
-        the annotator did not do the item, and it is left out of their comparisons.
-    scheme : a `Scheme` (``am.aste()``, ``am.spans()``, ...) or a preset name; default single labels.
-    degenerate : "nan" (default) or "one": what a coefficient returns when it is undefined because a
-        single category was used throughout. "one" reports 1.0 when the agreement is perfect.
-    bootstrap : resamples for the 95% intervals in `pair`, `against` and `report` (0 turns them off).
-    seed : seed of the bootstrap, so the same data always give the same interval.
+    data : dict or iterable
+        ``{annotator: {item: annotation}}``, or an iterable of ``(annotator, item, annotation)`` triples.
+        An item's annotation is a label (``am.labels()``) or a list of tuples, dicts or values (every other
+        scheme). ``[]`` means "finished, nothing to mark"; ``None`` or a missing item means the annotator
+        did not do the item, and it is left out of their comparisons.
+    scheme : Scheme or str, optional
+        A `Scheme` (``am.aste()``, ``am.spans()``, ...) or a preset name; by default single labels.
+    degenerate : {"nan", "one"}
+        What a coefficient returns when it is undefined because a single category was used throughout:
+        ``nan`` (default), or 1.0 when the agreement is perfect.
+    bootstrap : int
+        Item resamples for the intervals of `pair`, `against` and `report` (0 turns them off).
+    seed : int
+        Seed of the bootstrap, so that the same data always give the same interval.
+    confidence : float
+        Confidence level of the intervals, between 0 and 1 (default 0.95).
+    min_overlap : float
+        For lenient F1: the smallest overlap, as intersection over union of the two spans, for spans to
+        match. 0 (default) accepts any overlap.
 
     Examples
     --------
@@ -43,12 +55,19 @@ class Agreement:
     """
 
     def __init__(self, data, scheme: Scheme | str | None = None, *, degenerate: str = "nan",
-                 bootstrap: int = DEFAULT_BOOTSTRAP, seed: int = DEFAULT_SEED):
+                 bootstrap: int = DEFAULT_BOOTSTRAP, seed: int = DEFAULT_SEED,
+                 confidence: float = DEFAULT_CONFIDENCE, min_overlap: float = 0.0):
         co.validate_degenerate(degenerate)
+        if not 0.0 < confidence < 1.0:
+            raise errors.out_of_range("confidence", confidence, "(0, 1)")
+        if not 0.0 <= min_overlap <= 1.0:
+            raise errors.out_of_range("min_overlap", min_overlap, "[0, 1]")
         self.scheme = resolve_scheme(scheme)
         self.degenerate = degenerate
         self.bootstrap = int(bootstrap)
         self.seed = seed
+        self.confidence = float(confidence)
+        self.min_overlap = float(min_overlap)
         self._cache: dict = {}
         self._rows: dict[Hashable, dict[Hashable, list[dict]]] = {}
         for annotator, item, annotation in self._triples(data):
@@ -77,6 +96,7 @@ class Agreement:
             rows = [self.scheme.normalize(r) for r in self.scheme.rows(annotation)]
         except ValueError as e:
             raise errors.in_annotation(annotator, item, e) from None
+        # A single-label item without a label was not done by this annotator.
         if self.scheme.single and rows[0][self.scheme.label] is None:
             return
         if item in done:
@@ -86,6 +106,8 @@ class Agreement:
     def _decide_span_modes(self) -> dict[str, str]:
         return {f: self._span_mode(f) for f in self.scheme.spans}
 
+    # With span_key='auto', spans are compared by offsets if every span of the field has them, by text if every
+    # span has text, and mixing the two is an error, since the two keys never match each other.
     def _span_mode(self, field: str) -> str:
         if self.scheme.span_key != "auto":
             return self.scheme.span_key
@@ -99,23 +121,74 @@ class Agreement:
 
     @classmethod
     def from_long(cls, records, scheme=None, *, annotator="annotator", item="item", annotation="annotation", **kw):
+        """
+        Build an `Agreement` from records with one annotation per row.
+
+        Parameters
+        ----------
+        records : list of dict or pandas.DataFrame
+            One record per (annotator, item) pair.
+        scheme : Scheme or str, optional
+            As in `Agreement`.
+        annotator, item, annotation : str
+            Keys (or column names) of the annotator, the item and the annotation.
+        **kw
+            Further arguments of `Agreement` (``degenerate``, ``bootstrap``, ``seed``, ...).
+
+        Returns
+        -------
+        Agreement
+
+        Examples
+        --------
+        >>> rows = [{"annotator": "a", "item": 1, "annotation": "x"},
+        ...         {"annotator": "b", "item": 1, "annotation": "x"}]
+        >>> Agreement.from_long(rows)
+        Agreement(labels, 2 annotators, 1 items)
+        """
         if hasattr(records, "to_dict"):
             records = records.to_dict("records")
         return cls(((r[annotator], r[item], r[annotation]) for r in records), scheme, **kw)
 
     @classmethod
     def read(cls, source, scheme=None, *, degenerate: str = "nan", bootstrap: int = DEFAULT_BOOTSTRAP,
-             seed: int = DEFAULT_SEED, **layout):
+             seed: int = DEFAULT_SEED, confidence: float = DEFAULT_CONFIDENCE, min_overlap: float = 0.0,
+             **layout):
+        """
+        Read annotation files and build an `Agreement` in one step.
+
+        Equivalent to ``Agreement(am.read(source, scheme, **layout), scheme, ...)``; see `agreemint.read`
+        for the file layouts and formats.
+
+        Parameters
+        ----------
+        source : str, path, list, dict or glob pattern
+            The file or files to read.
+        scheme : Scheme or str, optional
+            The annotation scheme.
+        degenerate, bootstrap, seed, confidence, min_overlap
+            As in `Agreement`.
+        **layout
+            Layout arguments of `agreemint.read` (``item``, ``annotator``, ``fields``, ``units``,
+            ``group``, ``preset``, ...).
+
+        Returns
+        -------
+        Agreement
+        """
         from .io import read
         scheme = resolve_scheme(scheme)
-        return cls(read(source, scheme, **layout), scheme, degenerate=degenerate, bootstrap=bootstrap, seed=seed)
+        return cls(read(source, scheme, **layout), scheme, degenerate=degenerate, bootstrap=bootstrap, seed=seed,
+                   confidence=confidence, min_overlap=min_overlap)
 
     @property
     def annotators(self) -> list:
+        """Names of the annotators, in the order of the data."""
         return list(self._units)
 
     @property
     def items(self) -> list:
+        """Every item at least one annotator finished, sorted."""
         return sorted_values(i for items in self._units.values() for i in items)
 
     def __repr__(self):
@@ -140,20 +213,67 @@ class Agreement:
             raise errors.one_annotator_given()
         return [(a, b)] if a is not None else list(combinations(self.annotators, 2))
 
+    # Pairwise results are cached per (a, b, bootstrap); results on a subset of items (blocks) are not.
     def _metrics(self, a, b, bootstrap=0, items=None) -> dict:
         key = (a, b, bootstrap)
         if items is None and key in self._cache:
             return self._cache[key]
         res = compare(self._pairs(a, b, items), self.scheme, degenerate=self.degenerate,
-                      bootstrap=bootstrap, seed=self.seed, span_modes=self.span_modes)
+                      bootstrap=bootstrap, seed=self.seed, span_modes=self.span_modes,
+                      confidence=self.confidence, min_overlap=self.min_overlap)
         if items is None:
             self._cache[key] = res
         return res
 
     def pair(self, a, b, *, bootstrap: int | None = None) -> Metrics:
+        """
+        Every pairwise measure for two annotators.
+
+        Both annotators are compared on the items they both finished.
+
+        Parameters
+        ----------
+        a, b : hashable
+            Annotator names.
+        bootstrap : int, optional
+            Number of item resamples for the intervals; defaults to the value given to `Agreement`.
+            0 turns intervals off.
+
+        Returns
+        -------
+        Metrics
+            A dictionary that also allows attribute access. Keys include ``n_items``, ``score`` (the
+            headline measure named by ``score_metric``), the chance-corrected coefficients on the union of
+            units, ``observed_agreement``, ``macro_f1`` and ``item_agreement``; for structured schemes also
+            ``detection_f1``, ``exact_f1``, ``label_agreement_matched``, ``label_kappa_matched``,
+            ``lenient_f1`` (span schemes) and ``element_f1`` (one F1 per field). With bootstrap,
+            ``score_ci`` and ``detection_f1_ci`` hold percentile intervals, ``*_ci_undefined`` the number of
+            resamples left out because the statistic was undefined, and ``ci_level`` the confidence level
+            when it is not 0.95.
+
+        Examples
+        --------
+        >>> ag = Agreement({"a": {1: "x", 2: "y", 3: "x"}, "b": {1: "x", 2: "x", 3: "x"}})
+        >>> m = ag.pair("a", "b", bootstrap=0)
+        >>> m.n_items, round(m.observed_agreement, 3)
+        (3, 0.667)
+        """
         return Metrics(self._metrics(a, b, self._rounds(bootstrap)))
 
     def pairs(self, *, bootstrap: int = 0) -> dict[tuple, Metrics]:
+        """
+        `pair` for every pair of annotators.
+
+        Parameters
+        ----------
+        bootstrap : int
+            Resamples for the intervals (default 0, no intervals).
+
+        Returns
+        -------
+        dict
+            ``{(a, b): Metrics}``.
+        """
         return {(a, b): self.pair(a, b, bootstrap=bootstrap) for a, b in combinations(self.annotators, 2)}
 
     def _rounds(self, bootstrap: int | None) -> int:
@@ -174,41 +294,126 @@ class Agreement:
         return nanmean(values)
 
     def score(self, a=None, b=None) -> float:
+        """
+        The headline score: Cohen's kappa, or detection F1 for presence schemes without a universe.
+
+        Parameters
+        ----------
+        a, b : hashable, optional
+            Two annotators, or neither for the mean over all pairs that share items.
+
+        Returns
+        -------
+        float
+        """
         return self._scalar("score", a, b)
 
     def cohen(self, a=None, b=None) -> float:
+        """
+        Cohen's kappa on the union of units (with "not marked" as a category), or on the labels for
+        single-label schemes. Also available as `kappa`.
+
+        Parameters
+        ----------
+        a, b : hashable, optional
+            Two annotators, or neither for the mean over pairs (Light's kappa).
+
+        Returns
+        -------
+        float
+
+        Examples
+        --------
+        >>> ag = Agreement({"a": {1: "x", 2: "y", 3: "x", 4: "y"}, "b": {1: "x", 2: "y", 3: "y", 4: "y"}})
+        >>> ag.cohen()
+        0.5
+        """
         return self._scalar("cohen_kappa", a, b)
 
     kappa = cohen
 
     def weighted_kappa(self, a=None, b=None, weights: str = "quadratic") -> float:
+        """
+        Weighted Cohen's kappa for ordinal labels (``am.labels(order=...)``).
+
+        Parameters
+        ----------
+        a, b : hashable, optional
+            Two annotators, or neither for the mean over pairs.
+        weights : {"quadratic", "linear"}
+            Disagreement weights.
+
+        Returns
+        -------
+        float
+        """
         return self._scalar(f"weighted_kappa_{weights}", a, b)
 
     def scott_pi(self, a=None, b=None) -> float:
+        """Scott's pi; arguments as in `cohen`."""
         return self._scalar("scott_pi", a, b)
 
     def gwet_ac1(self, a=None, b=None) -> float:
+        """Gwet's AC1; arguments as in `cohen`."""
         return self._scalar("gwet_ac1", a, b)
 
     def observed(self, a=None, b=None) -> float:
+        """Observed proportion of agreement on the union of units; arguments as in `cohen`."""
         return self._scalar("observed_agreement", a, b)
 
     def f1(self, a=None, b=None, kind: str = "detection") -> float:
+        """
+        Pairwise F1 between the units of two annotators.
+
+        Parameters
+        ----------
+        a, b : hashable, optional
+            Two annotators, or neither for the mean over pairs.
+        kind : {"detection", "exact", "lenient"}
+            ``"detection"`` compares unit identities (did both mark the same units?), ``"exact"`` whole
+            labeled tuples, and ``"lenient"`` labeled units whose spans overlap, paired by a maximum
+            bipartite matching (see the ``min_overlap`` argument of `Agreement`).
+
+        Returns
+        -------
+        float
+        """
         check_choice("kind", kind, F1_KINDS)
         return self._scalar(f"{kind}_f1", a, b)
 
     def macro_f1(self, a=None, b=None) -> float:
+        """F1 averaged over labels, on the union of units; arguments as in `cohen`."""
         return self._scalar("macro_f1", a, b)
 
     def label_kappa(self, a=None, b=None) -> float:
+        """
+        Cohen's kappa on the labels of the units both annotators marked (labeling agreement only).
+
+        Arguments as in `cohen`. Not defined for presence schemes.
+        """
         return self._scalar("label_kappa_matched", a, b)
 
     def element_f1(self, a=None, b=None) -> dict[str, float]:
+        """
+        F1 per field: for each field, the distinct values each annotator used in an item are compared.
+
+        Parameters
+        ----------
+        a, b : hashable, optional
+            Two annotators, or neither for the mean over pairs.
+
+        Returns
+        -------
+        dict
+            ``{field: F1}``. A low value points at the field annotators disagree on.
+        """
         return {f: self._scalar("element_f1", a, b, sub=f) for f in self.scheme.compared_fields}
 
     def _finished_by_all(self) -> list:
         return [i for i in self.items if all(i in self._units[a] for a in self.annotators)]
 
+    # Units of analysis for the coefficients over all annotators: one row per (item, unit) in the union of the
+    # units marked (and of the universe), with one value per annotator who finished the item.
     def _unit_values(self, items) -> list[list]:
         universe = self.scheme.universe or frozenset()
         out = []
@@ -220,23 +425,177 @@ class Agreement:
                 out.append([label_of(c, identity) for c in coders])
         return out
 
-    def alpha(self, level: str | None = None) -> float:
-        values = self._unit_values(self.items)
+    def _alpha_of(self, values: list[list], level: str) -> float:
         if not values:
             return NAN
-        level = level or (self.scheme.level if self.scheme.single else "nominal")
         if level != "nominal":
+            # "Not marked" is a category only on the nominal scale; elsewhere it is a missing value.
             values = [[v for v in u if v is not MISSING] for u in values]
         else:
             values = [as_coded(u) for u in values]
         return co.krippendorff_alpha(values, level=level, order=self.scheme.order, degenerate=self.degenerate)
 
-    def fleiss(self) -> float:
-        rows = [as_coded(u) for u in self._unit_values(self._finished_by_all())]
+    def _alpha_level(self, level: str | None) -> str:
+        return level or (self.scheme.level if self.scheme.single else "nominal")
+
+    def alpha(self, level: str | None = None) -> float:
+        """
+        Krippendorff's alpha over all annotators.
+
+        Each (item, unit) in the union of the units any annotator marked is a unit of analysis; annotators
+        who finished the item but did not mark the unit contribute "not marked", and annotators who did
+        not finish the item are missing. Items finished by fewer than two annotators are skipped.
+
+        Parameters
+        ----------
+        level : {"nominal", "ordinal", "interval", "ratio"}, optional
+            Level of measurement; defaults to the scheme's level (nominal for structured schemes).
+
+        Returns
+        -------
+        float
+
+        See Also
+        --------
+        alpha_interval : the same coefficient with a bootstrap interval.
+        """
+        return self._alpha_of(self._unit_values(self.items), self._alpha_level(level))
+
+    def _fleiss_of(self, values: list[list]) -> float:
+        rows = [as_coded(u) for u in values]
         return co.fleiss_kappa(rows, degenerate=self.degenerate) if rows else NAN
+
+    def fleiss(self) -> float:
+        """
+        Fleiss' kappa over the items every annotator finished.
+
+        Returns
+        -------
+        float
+            ``nan`` if no item was finished by all annotators.
+
+        See Also
+        --------
+        fleiss_interval : the same coefficient with a bootstrap interval.
+        """
+        return self._fleiss_of(self._unit_values(self._finished_by_all()))
+
+    def _overall_interval(self, name: str, items: list, statistic, bootstrap: int | None) -> Metrics:
+        # One list of units of analysis per item, so that the bootstrap resamples whole items.
+        per_item = [self._unit_values([item]) for item in items]
+        per_item = [units for units in per_item if units]
+        metrics = Metrics({name: statistic([u for units in per_item for u in units])})
+        rounds = self._rounds(bootstrap)
+        if rounds and len(per_item) >= 2:
+            samples = item_samples(per_item, statistic, rounds, self.seed)
+            metrics[f"{name}_ci"], undefined = interval(samples, self.confidence)
+            if undefined:
+                metrics[f"{name}_ci_undefined"] = undefined
+            if self.confidence != DEFAULT_CONFIDENCE:
+                metrics["ci_level"] = self.confidence
+        return metrics
+
+    def alpha_interval(self, level: str | None = None, *, bootstrap: int | None = None) -> Metrics:
+        """
+        Krippendorff's alpha over all annotators with a percentile bootstrap interval.
+
+        Items are resampled with replacement, keeping all units of an item together.
+
+        Parameters
+        ----------
+        level : str, optional
+            Level of measurement, as in `alpha`.
+        bootstrap : int, optional
+            Number of resamples; defaults to the value given to `Agreement`. 0 gives the value only.
+
+        Returns
+        -------
+        Metrics
+            ``krippendorff_alpha``, ``krippendorff_alpha_ci`` and, if any resample was undefined,
+            ``krippendorff_alpha_ci_undefined``.
+        """
+        level = self._alpha_level(level)
+        return self._overall_interval("krippendorff_alpha", self.items, lambda v: self._alpha_of(v, level),
+                                      bootstrap)
+
+    def rating_alpha(self, dim: str | None = None, *, level: str = "interval"):
+        """
+        Krippendorff's alpha of the ratings over all annotators, for schemes with a ``rating`` field.
+
+        Each unit marked by at least two annotators is a unit of analysis; its values are the ratings of the
+        annotators who marked it (the mean, if one annotator rated it twice).
+
+        Parameters
+        ----------
+        dim : str, optional
+            One rating dimension (for example ``"valence"``); by default all of them.
+        level : {"interval", "ratio", "ordinal"}
+            Level of measurement of the rating.
+
+        Returns
+        -------
+        float or dict
+            Alpha of ``dim``, or ``{dimension: alpha}`` when no dimension is given.
+        """
+        scheme = self.scheme
+        if scheme.rating is None:
+            raise errors.metric_not_applicable("rating_alpha", scheme.name)
+        dims = scheme.rating_dims if dim is None else (dim,)
+        for d in dims:
+            check_choice("dim", d, scheme.rating_dims)
+        out = {}
+        for d in dims:
+            k = scheme.rating_dims.index(d)
+            units = []
+            for item in self.items:
+                coders = [self._units[a][item].units for a in self.annotators if item in self._units[a]]
+                if len(coders) < 2:
+                    continue
+                for identity in sorted_keys(set().union(*coders)):
+                    units.append([c[identity].rating[k] if identity in c and c[identity].rating is not None
+                                  else None for c in coders])
+            out[d] = co.krippendorff_alpha(units, level=level, degenerate=self.degenerate)
+        return out[dim] if dim is not None else out
+
+    def fleiss_interval(self, *, bootstrap: int | None = None) -> Metrics:
+        """
+        Fleiss' kappa over the items every annotator finished, with a percentile bootstrap interval.
+
+        Parameters
+        ----------
+        bootstrap : int, optional
+            Number of item resamples; defaults to the value given to `Agreement`.
+
+        Returns
+        -------
+        Metrics
+            ``fleiss_kappa`` and ``fleiss_kappa_ci`` (plus ``fleiss_kappa_ci_undefined`` if needed).
+        """
+        return self._overall_interval("fleiss_kappa", self._finished_by_all(), self._fleiss_of, bootstrap)
 
     def against(self, reference, *, block_size: int | None = None, threshold: float | None = None,
                 bootstrap: int | None = None) -> dict[Hashable, Metrics]:
+        """
+        Compare every annotator with a reference annotator, such as a lead annotator or a gold standard.
+
+        Parameters
+        ----------
+        reference : hashable
+            Name of the reference annotator.
+        block_size : int, optional
+            Also score consecutive blocks of this many shared items, in item order, which shows learning
+            and drift over the round.
+        threshold : float, optional
+            Pass mark for the headline score; adds ``passes`` to the results (and to each block).
+        bootstrap : int, optional
+            Resamples for the interval of the overall score.
+
+        Returns
+        -------
+        dict
+            ``{annotator: Metrics}``, with ``blocks`` (a list of `Metrics` with their item ``range``) when
+            ``block_size`` is given.
+        """
         rounds = self._rounds(bootstrap)
         return {name: self._against_one(reference, name, rounds, block_size, threshold)
                 for name in self.annotators if name != reference}
@@ -262,6 +621,21 @@ class Agreement:
         return blocks
 
     def disagreements(self, a, b) -> list[dict]:
+        """
+        The items on which two annotators disagree, for adjudication.
+
+        Parameters
+        ----------
+        a, b : hashable
+            Annotator names.
+
+        Returns
+        -------
+        list of dict
+            One entry per item with a disagreement: both annotations as ``{unit: label}``, the units only
+            one of them marked (``only_<a>``, ``only_<b>``) and the units labeled differently
+            (``label_differs``).
+        """
         out = []
         for item in self._pair_items(a, b):
             ua, ub = self._units[a][item].units, self._units[b][item].units
@@ -277,6 +651,22 @@ class Agreement:
         return out
 
     def confusion(self, a=None, b=None, *, matched: bool = False) -> tuple[np.ndarray, list]:
+        """
+        Confusion matrix of labels, with "not marked" as a category.
+
+        Parameters
+        ----------
+        a, b : hashable, optional
+            Two annotators, or neither to pool all pairs.
+        matched : bool
+            Only the units both annotators marked (labeling confusion only).
+
+        Returns
+        -------
+        tuple
+            ``(matrix, labels)``: rows are the labels of the first annotator of each pair, columns of the
+            second.
+        """
         universe = self.scheme.universe or frozenset()
         seq_a, seq_b = [], []
         for x, y in self._annotator_pairs(a, b):
@@ -304,22 +694,63 @@ class Agreement:
         return ", ".join(parts) if parts else "(item)"
 
     def report(self, *, bootstrap: int | None = None) -> Report:
+        """
+        All pairs, their means and the coefficients over all annotators.
+
+        Parameters
+        ----------
+        bootstrap : int, optional
+            Resamples for the intervals of each pair.
+
+        Returns
+        -------
+        Report
+            Prints as text; `Report.to_dict` and `Report.to_frame` convert it.
+        """
         rounds = self._rounds(bootstrap)
         pairs = {(a, b): self.pair(a, b, bootstrap=rounds) for a, b in combinations(self.annotators, 2)
                  if self._pair_items(a, b)}
         return Report(self, pairs, Metrics(mean_over_pairs(pairs)), self._dataset_metrics())
 
     def _dataset_metrics(self) -> Metrics:
+        # Open presence tasks have no labels and no true negatives, so alpha and Fleiss' kappa do not apply.
         if self.scheme.presence and not self.scheme.closed:
             dataset = Metrics()
         else:
             fleiss = self.fleiss() if len(self.annotators) >= 2 else NAN
             dataset = Metrics(krippendorff_alpha=self.alpha(), fleiss_kappa=fleiss)
+        if self.scheme.rating is not None and len(self.annotators) >= 2:
+            dataset.update({f"{d}_alpha": v for d, v in self.rating_alpha().items()})
         dataset["items_all_annotators"] = len(self._finished_by_all())
         return dataset
 
     def audit(self, path=None, *, reference=None, block_size: int | None = None, threshold: float | None = None,
               title: str | None = None, colors=None, ramp=None) -> str | Path:
+        """
+        Write a self-contained HTML audit page.
+
+        The page shows the headline numbers, findings in words, the pairwise heatmap, F1 per field, the
+        label confusion matrix, agreement with a reference over blocks of items and the disagreements to
+        adjudicate. It needs no network access and follows the reader's light or dark mode.
+
+        Parameters
+        ----------
+        path : str or path, optional
+            Where to write the page; without it the HTML is returned as a string.
+        reference, block_size, threshold
+            As in `against`; without ``reference`` the page has no reference section.
+        title : str, optional
+            Page title.
+        colors : list of str, optional
+            Series colors (see `agreemint.set_colors`).
+        ramp : list of str, optional
+            Sequential colors of the heatmaps.
+
+        Returns
+        -------
+        str or pathlib.Path
+            The HTML, or the path written.
+        """
         from .audit import audit_html
         html = audit_html(self, reference=reference, block_size=block_size, threshold=threshold, title=title,
                           colors=colors, ramp=ramp)
@@ -332,6 +763,27 @@ class Agreement:
 
     def figures(self, outdir="agreemint_figures", *, format="pdf", reference=None, block_size: int | None = None,
                 threshold: float | None = None, colors=None, ramp=None, dpi: int = 300) -> list:
+        """
+        Write the figures of the audit page as files, with matplotlib.
+
+        Parameters
+        ----------
+        outdir : str or path
+            Output folder (created if needed).
+        format : {"pdf", "png", "svg"}
+            File format.
+        reference, block_size, threshold
+            As in `against`; the block figure is drawn only with a reference and a block size.
+        colors, ramp : list of str, optional
+            Series colors and heatmap ramp.
+        dpi : int
+            Resolution of PNG files.
+
+        Returns
+        -------
+        list of pathlib.Path
+            The files written.
+        """
         from .plot import figures
         return figures(self, outdir, format=format, reference=reference, block_size=block_size,
                        threshold=threshold, colors=colors, ramp=ramp, dpi=dpi)

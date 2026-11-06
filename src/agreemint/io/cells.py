@@ -1,3 +1,4 @@
+"""Reading a whole annotation from one text cell (internal)."""
 from __future__ import annotations
 
 import json
@@ -13,6 +14,7 @@ JSON_STARTS = ("[", "{")
 
 
 class CellReader:
+    """Reads a cell as JSON, a compact ABSA string, a separated list or a single value."""
     def __init__(self, parse: str | Callable | None, sep: str | None, scheme):
         self.parse = parse
         self.sep = sep
@@ -36,6 +38,8 @@ class CellReader:
         return [t[:size] if len(t) > size else t for t in tuples]
 
     def _read_text(self, s: str) -> list:
+        # A cell is read as JSON when asked or when it looks like JSON, then split on the separator, and
+        # otherwise taken as one value (which only makes sense for one-field schemes).
         if self.parse == "json" or s.startswith(JSON_STARTS):
             data = self._json(s)
             if data is not MISSING:

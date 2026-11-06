@@ -1,3 +1,4 @@
+"""Small helpers shared by the modules (internal)."""
 from __future__ import annotations
 
 import importlib
@@ -15,6 +16,7 @@ FALSE_FLAGS = {"0", "false", "no", "n", "explicit"}
 
 
 def sort_key(v):
+    """A key that sorts values of mixed types (None last), so that results do not depend on input order."""
     if isinstance(v, tuple):
         return (False, "tuple", tuple(sort_key(x) for x in v))
     if v is None:
@@ -27,6 +29,7 @@ def sort_key(v):
 
 
 def sorted_values(values: Iterable[Hashable]) -> list:
+    """The distinct values, sorted with `sort_key`."""
     unique_values = set(values)
     try:
         return sorted(unique_values, key=sort_key)
@@ -35,30 +38,37 @@ def sorted_values(values: Iterable[Hashable]) -> list:
 
 
 def sorted_keys(keys: Iterable[Hashable]) -> list:
+    """Unit identities sorted with `sort_key`."""
     return sorted(keys, key=sort_key)
 
 
 def unique(values: Iterable) -> list:
+    """The distinct values in order of first appearance."""
     return list(dict.fromkeys(values))
 
 
 def is_nan(v) -> bool:
+    """Whether ``v`` is a float NaN."""
     return isinstance(v, (float, np.floating)) and math.isnan(v)
 
 
 def is_missing(v) -> bool:
+    """Whether ``v`` is None or NaN."""
     return v is None or is_nan(v)
 
 
 def is_int(v) -> bool:
+    """Whether ``v`` is an integer (and not a bool)."""
     return isinstance(v, numbers.Integral) and not isinstance(v, bool)
 
 
 def is_number(v) -> bool:
+    """Whether ``v`` is an int or float (and not a bool)."""
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
 def to_flag(s: str) -> bool | None:
+    """Read a yes/no string (``"true"``, ``"1"``, ``"implicit"``, ...) as a bool; None if it is neither."""
     s = s.strip().lower()
     if s in TRUE_FLAGS:
         return True
@@ -68,6 +78,7 @@ def to_flag(s: str) -> bool | None:
 
 
 def as_flag(v):
+    """Read a flag from a string or a 0/1 integer; other values are returned unchanged."""
     if isinstance(v, str):
         flag = to_flag(v)
         return v if flag is None else flag
@@ -77,31 +88,38 @@ def as_flag(v):
 
 
 def mean_or_nan(values: Sequence) -> float:
+    """The mean, or NaN for an empty sequence."""
     return float(np.mean(values)) if len(values) else NAN
 
 
 def nanmean(values: Iterable) -> float:
+    """The mean of the non-NaN values, or NaN if there are none."""
     return mean_or_nan([v for v in values if not is_nan(v)])
 
 
 def squash_spaces(s) -> str:
+    """Collapse runs of whitespace into single spaces."""
     return " ".join(str(s).split())
 
 
 def fold_case(s: str, case_sensitive: bool) -> str:
+    """Lower-case ``s`` unless ``case_sensitive``."""
     return s if case_sensitive else s.lower()
 
 
 def first_present(mapping: Mapping, keys: Iterable, default=None):
+    """The value of the first key present (and not None) in a mapping."""
     return next((mapping[k] for k in keys if mapping.get(k) is not None), default)
 
 
 def check_choice(name: str, value, choices: Sequence) -> None:
+    """Raise `OptionError` if ``value`` is not one of ``choices``."""
     if value not in choices:
         raise errors.invalid_choice(name, value, choices)
 
 
 def require(module: str, feature: str, install: str):
+    """Import an optional dependency, or raise `MissingDependencyError` with the install command."""
     try:
         return importlib.import_module(module)
     except ImportError as e:
@@ -109,6 +127,25 @@ def require(module: str, feature: str, install: str):
 
 
 def max_matching(left: Sequence, right: Sequence, ok) -> int:
+    """
+    Size of a maximum bipartite matching (Kuhn's augmenting paths).
+
+    Parameters
+    ----------
+    left, right : sequence
+        The two sides.
+    ok : callable
+        ``ok(l, r)`` tells whether ``l`` and ``r`` may be matched.
+
+    Returns
+    -------
+    int
+
+    Examples
+    --------
+    >>> max_matching([1, 2], [1, 2], lambda a, b: a <= b)
+    2
+    """
     adjacency = [[j for j, r in enumerate(right) if ok(lft, r)] for lft in left]
     match_of_right = [-1] * len(right)
 

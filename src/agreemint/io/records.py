@@ -1,3 +1,4 @@
+"""Reading the records of one file (internal)."""
 from __future__ import annotations
 
 import csv
@@ -21,6 +22,7 @@ TABLE_ENGINES = {"excel": "openpyxl", "parquet": "pyarrow"}
 
 
 def format_of(path: str, format: str | None) -> str:
+    """The format of a path: the ``format`` given, ``"brat"`` for a folder, else from the extension."""
     if format:
         return format.lower()
     if os.path.isdir(path):
@@ -29,16 +31,19 @@ def format_of(path: str, format: str | None) -> str:
 
 
 def is_frame(x) -> bool:
+    """Whether ``x`` looks like a pandas data frame."""
     return hasattr(x, "to_dict") and hasattr(x, "columns")
 
 
 def frame_records(df) -> list[dict]:
+    """The rows of a data frame as cleaned dicts."""
     return [{str(k): clean(v) for k, v in r.items()} for r in df.to_dict("records")]
 
 
 def _delimiter(fh, path: str, fmt: str) -> str:
     if fmt == "tsv":
         return "\t"
+    # Only .txt files have their delimiter guessed from a sample; .csv files use commas.
     if not path.lower().endswith(".txt"):
         return ","
     sample = fh.read(SNIFF_BYTES)
@@ -62,6 +67,7 @@ def _table_records(path: str, fmt: str, sheet) -> list[dict]:
 
 
 def xml_root(path):
+    """The root element of an XML file."""
     try:
         from defusedxml import ElementTree
     except ImportError:
@@ -109,6 +115,10 @@ def _json_records(path: str, fmt: str, record) -> list:
 
 
 def read_records(path, *, format: str | None = None, record: str | None = None, sheet=None) -> list:
+    """
+    The records of a file: rows of a CSV, TSV or Excel sheet, objects of a JSON or JSON Lines file, or
+    elements of an XML file.
+    """
     path = os.fspath(path)
     fmt = format_of(path, format)
     if fmt in ("csv", "tsv"):
@@ -123,5 +133,6 @@ def read_records(path, *, format: str | None = None, record: str | None = None, 
 
 
 def read_labels(path) -> list[str]:
+    """Read a list of labels, one per line (lines starting with ``#`` are comments)."""
     with open(path, encoding="utf-8-sig") as fh:
         return [line.strip() for line in fh if line.strip() and not line.lstrip().startswith("#")]
