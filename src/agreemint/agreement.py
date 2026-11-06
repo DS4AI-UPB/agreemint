@@ -403,7 +403,12 @@ class Agreement:
         return self._scalar("scott_pi", a, b)
 
     def gwet_ac1(self, a=None, b=None) -> float:
-        """Gwet's AC1; arguments as in `cohen`."""
+        """
+        Gwet's AC1; arguments as in `cohen`.
+
+        Its chance agreement counts the categories of the scheme's scale (``categories``, or the values of
+        ``order``) when it has one, and otherwise the labels that occur in the data.
+        """
         return self._scalar("gwet_ac1", a, b)
 
     def observed(self, a=None, b=None) -> float:

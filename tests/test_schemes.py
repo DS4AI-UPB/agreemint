@@ -133,3 +133,27 @@ def test_with_and_repr_and_presets():
     assert "acsa" in repr(s)
     assert set(am.PRESETS) >= {"aste", "asqp", "acos", "ner", "re", "labels"}
     assert am.acos is am.asqp
+
+
+def test_categories_set_the_scale_of_gwet_ac1():
+    x, y = ["pos", "neg", "neu", "pos"], ["pos", "pos", "neu", "pos"]
+    scale = ["VNeg", "neg", "neu", "pos", "vpos"]
+    data = {"a": dict(enumerate(x)), "b": dict(enumerate(y))}
+    on_scale = am.Agreement(data, am.labels(categories=scale), bootstrap=0)
+    assert on_scale.scheme.categories == ("vneg", "neg", "neu", "pos", "vpos")
+    # q = 5: pi = (5/8, 1/8, 2/8), pe = sum pi (1 - pi) / 4, po = 3/4
+    pe = (5 / 8 * 3 / 8 + 1 / 8 * 7 / 8 + 2 / 8 * 6 / 8) / 4
+    assert on_scale.gwet_ac1() == pytest.approx((0.75 - pe) / (1 - pe))
+    assert on_scale.cohen() == am.Agreement(data, bootstrap=0).cohen()      # kappa does not depend on q
+    assert am.Agreement(data, bootstrap=0).gwet_ac1() == pytest.approx(am.gwet_ac1(x, y))
+    # structured: the scale and 'not marked' (pairs (pos, pos), (neu, neg), (none, neg) over 5 categories)
+    a = [(("burgers", 4, 11), ("top-notch", 17, 26), "positive"), (("fries", 32, 37), ("ok", 43, 45), "neutral")]
+    b = a[:1] + [(("fries", 32, 37), ("ok", 43, 45), "negative"),
+                 (("prices", 55, 61), ("steep", 67, 72), "negative")]
+    scheme = am.aste(categories=["positive", "negative", "neutral", "conflict"])
+    m = am.Agreement({"A": {0: a}, "B": {0: b}}, scheme, bootstrap=0).pair("A", "B")
+    pe = (2 * (2 / 6) * (4 / 6) + 2 * (1 / 6) * (5 / 6)) / 4
+    assert m.gwet_ac1 == pytest.approx((1 / 3 - pe) / (1 - pe))
+    with pytest.raises(ValueError, match="categories need a label field"):
+        am.ate(categories=["pizza"])
+

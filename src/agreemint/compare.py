@@ -147,12 +147,23 @@ class _PairTally:
         return True
 
 
+def _scale_with(scheme: Scheme, a: list, b: list) -> list | None:
+    """
+    The categories Gwet's AC1 counts: the scheme's scale, if it has one, followed by any other label used
+    (a combined label such as "a|b", or 'not marked'); None to count only the labels used.
+    """
+    if scheme.scale is None:
+        return None
+    return list(scheme.scale) + sorted_values((set(a) | set(b)) - set(scheme.scale))
+
+
 def _kappa_metrics(t: _PairTally, degenerate: str, kappa: float) -> dict:
     scheme, ka, kb = t.scheme, t.kappa_a, t.kappa_b
     res = {
         "cohen_kappa": kappa,
         "scott_pi": _or_nan(lambda: co.scott_pi(ka, kb, degenerate=degenerate), ka),
-        "gwet_ac1": _or_nan(lambda: co.gwet_ac1(ka, kb, degenerate=degenerate), ka),
+        "gwet_ac1": _or_nan(lambda: co.gwet_ac1(ka, kb, labels=_scale_with(scheme, ka, kb), degenerate=degenerate),
+                            ka),
         "krippendorff_alpha": _or_nan(lambda: co.krippendorff_alpha(
             [as_coded(u) for u in zip(ka, kb)], level=scheme.level if scheme.single else "nominal",
             order=scheme.order, degenerate=degenerate), ka),

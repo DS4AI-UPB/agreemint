@@ -183,6 +183,11 @@ def level_needs_single_label() -> SchemeError:
     return SchemeError("ordinal/interval/ratio levels need a label field")
 
 
+def categories_need_label() -> SchemeError:
+    """SchemeError: "categories need a label field; a presence scheme has no labels to list"."""
+    return SchemeError("categories need a label field; a presence scheme has no labels to list")
+
+
 def bad_rating_field(field) -> SchemeError:
     """SchemeError: "rating field <field> must be a field of the scheme that is not an identity, label, span or
     attribute field"."""

@@ -66,6 +66,9 @@ class Scheme:
     single : one label per item (classification); annotations are bare labels.
     level, order : measurement level of the label ("nominal", "ordinal", "interval", "ratio") and,
         for ordinal labels, their order. Only for ``single`` schemes.
+    categories : every possible label. Gwet's AC1 counts the categories of the scale in its chance
+        agreement; by default, these are the values of ``order`` or, without it, the labels that occur
+        in the data. Labels outside the list are still compared.
     aliases : alternative dict keys for fields, e.g. ``{"sentiment": "polarity"}``.
     defaults : value of a field left empty, e.g. ``{"implicit": False}`` for an unticked flag.
     rating : a field holding a numeric rating of the unit, such as the valence-arousal score of DimABSA.
@@ -99,6 +102,7 @@ class Scheme:
     rating: str | None = None
     rating_dims: tuple = ("rating",)
     rating_range: tuple | None = None
+    categories: tuple | None = None
 
     def __post_init__(self):
         self._set("fields", tuple(self.fields))
@@ -112,6 +116,8 @@ class Scheme:
         self._set("undirected_labels", frozenset(self._norm(v) for v in self.undirected_labels))
         if self.order is not None:
             self._set("order", tuple(self._norm(v) for v in self.order))
+        if self.categories is not None:
+            self._set("categories", self._checked_categories())
         if self.universe is not None:
             self._set("universe", self._normalized_universe())
         self._set("aliases", dict(self.aliases))
@@ -167,6 +173,11 @@ class Scheme:
             raise errors.bad_symmetric_groups()
         return first, second
 
+    def _checked_categories(self) -> tuple:
+        if self.label is None:
+            raise errors.categories_need_label()
+        return tuple(dict.fromkeys(self._norm(v) for v in self.categories))
+
     def _normalized_universe(self) -> frozenset:
         normalized = set()
         for entry in self.universe:
@@ -179,6 +190,11 @@ class Scheme:
     @property
     def _numeric_labels(self) -> bool:
         return self.level in ("interval", "ratio") or bool(self.order and all(is_number(v) for v in self.order))
+
+    @property
+    def scale(self) -> tuple | None:
+        """The possible labels: ``categories``, else the values of ``order``; None when neither is given."""
+        return self.categories if self.categories is not None else self.order
 
     @property
     def presence(self) -> bool:
@@ -367,7 +383,8 @@ def _frozen_or_none(values):
     return frozenset(values) if values is not None else None
 
 
-def labels(*, level: str = "nominal", order: Sequence | None = None, case_sensitive: bool = False) -> Scheme:
+def labels(*, level: str = "nominal", order: Sequence | None = None, categories: Sequence | None = None,
+           case_sensitive: bool = False) -> Scheme:
     """
     One label per item (classification).
 
@@ -377,6 +394,9 @@ def labels(*, level: str = "nominal", order: Sequence | None = None, case_sensit
         Level of measurement, used by Krippendorff's alpha.
     order : sequence, optional
         Order of ordinal labels; giving it makes the level ordinal and adds weighted kappa.
+    categories : sequence, optional
+        Every possible label, for the chance agreement of Gwet's AC1 (by default, the labels of
+        ``order``, or those that occur in the data).
     case_sensitive : bool
         Compare labels as given instead of case-folded.
 
@@ -392,7 +412,8 @@ def labels(*, level: str = "nominal", order: Sequence | None = None, case_sensit
     if order is not None and level == "nominal":
         level = "ordinal"
     return _scheme("labels", ("label",), label="label", single=True, level=level,
-                   order=tuple(order) if order is not None else None, case_sensitive=case_sensitive)
+                   order=tuple(order) if order is not None else None,
+                   categories=tuple(categories) if categories is not None else None, case_sensitive=case_sensitive)
 
 
 def multilabel(labels: Iterable[Hashable] | None = None, **kw) -> Scheme:

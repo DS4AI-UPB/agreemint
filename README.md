@@ -1,14 +1,14 @@
 <div align="center">
 
-<img src="docs/img/logo.svg" width="512" alt="agreemint">
+<img src="https://raw.githubusercontent.com/DS4AI-UPB/agreemint/main/docs/img/logo.svg?sanitize=true" width="512" alt="agreemint">
 
 ### Inter-Annotator Agreement for Structured Annotation: Spans, Relations, Tuples and ABSA
 
 Ana-Maria Luisa Mocanu, Ciprian-Octavian Truică, Elena-Simona Apostol
 
 [![Tests](https://github.com/DS4AI-UPB/agreemint/actions/workflows/tests.yml/badge.svg)](https://github.com/DS4AI-UPB/agreemint/actions/workflows/tests.yml)
-[![Python Version](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/downloads/)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Python Version](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/DS4AI-UPB/agreemint/blob/main/LICENSE)
 
 [Installation](#installation) • [Quick start](#quick-start) • [Reading any file](#reading-any-file) •
 [Audit and figures](#audit-and-figures) • [What to use when](#what-to-use-when) • [Schemes](#schemes) •
@@ -58,7 +58,7 @@ pytest -q
 python docs/make_assets.py    # rebuilds the images of this README (the screenshots need Chrome)
 ```
 
-agreemint needs Python 3.10 or later and depends only on NumPy. Figures need matplotlib; Excel and Parquet files
+agreemint needs Python 3.11 or later and depends only on NumPy. Figures need matplotlib; Excel and Parquet files
 and `Report.to_frame()` need pandas (with openpyxl or pyarrow).
 
 ## Quick start
@@ -97,7 +97,7 @@ m.cohen_kappa              # 0.25  kappa over the union of triplets ("not marked
 ```
 
 On 120 simulated reviews annotated by four people, one careful, one who includes determiners in his spans ("the
-pizza"), and one who drifts on sentiment as she goes, [`examples/quickstart.py`](examples/quickstart.py) prints:
+pizza"), and one who drifts on sentiment as she goes, [`examples/quickstart.py`](https://github.com/DS4AI-UPB/agreemint/blob/main/examples/quickstart.py) prints:
 
 ```text
 exact-tuple F1 (headline):       0.573
@@ -115,7 +115,7 @@ lead vs eva: score 0.678 [0.613, 0.740] on 105 items
 A low score alone would not say why. Opinions agree (F1 0.95) while aspects do not (0.73), and lenient F1 is far
 above exact F1: the annotators find the same aspects but draw their boundaries differently.
 
-<p align="center"><img src="docs/img/demo.gif" width="800" alt="A Python session computing agreement with agreemint, then the audit page it writes"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/DS4AI-UPB/agreemint/main/docs/img/demo.gif" width="800" alt="A Python session computing agreement with agreemint, then the audit page it writes"></p>
 
 ## Reading any file
 
@@ -172,7 +172,7 @@ writes one self-contained HTML page (no network, light and dark mode) that opens
 language, then the pairwise heatmap, F1 per field, the label confusion matrix, agreement with the reference
 over time, and the disagreements to adjudicate. Every chart has a table next to it and a tooltip on each mark.
 
-<p align="center"><img src="docs/img/audit.png" width="720" alt="The top of an audit page: headline numbers and findings"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/DS4AI-UPB/agreemint/main/docs/img/audit.png" width="720" alt="The top of an audit page: headline numbers and findings"></p>
 
 For papers, `figures` writes every diagram that applies into a folder, as **PDF by default** (vector, text kept
 as text) or PNG/SVG:
@@ -202,8 +202,8 @@ and heatmaps use a single mint gradient. The series colours are checked for colo
 neighbouring colours differ in lightness as well as hue.
 
 <p align="center">
-<img src="docs/img/elements.png" width="420" alt="F1 per field">
-<img src="docs/img/blocks.png" width="420" alt="Agreement with the reference over blocks of 20 items">
+<img src="https://raw.githubusercontent.com/DS4AI-UPB/agreemint/main/docs/img/elements.png" width="420" alt="F1 per field">
+<img src="https://raw.githubusercontent.com/DS4AI-UPB/agreemint/main/docs/img/blocks.png" width="420" alt="Agreement with the reference over blocks of 20 items">
 </p>
 
 ## What to use when
@@ -214,7 +214,7 @@ neighbouring colours differ in lightness as well as hue.
 | Ordered labels (Likert, ratings) | `am.labels(order=[...])`; `weighted_kappa`, `alpha` | Near misses count as partial agreement |
 | More than three polarities | any labels work; for an ordered scale `am.aste(polarities=[...])` | Adds weighted kappa and ordinal alpha on matched units |
 | Valence-arousal scores (DimABSA) | `am.dimasr()`, `am.dimaste()`, `am.dimasqp()`; `rating_alpha` | RMSE, interval alpha, correlation and continuous F1 on matched units |
-| One label dominates | `gwet_ac1` next to kappa | Kappa collapses when one category dominates (the "kappa paradox") |
+| One label dominates | `gwet_ac1` next to kappa; list the scale with `categories=[...]` | Kappa collapses when one category dominates (the "kappa paradox"); AC1 then counts every category of the scale |
 | Several labels per item | `am.multilabel(labels)` | Gives kappa true negatives over the label set |
 | Spans without labels (ATE, OTE, highlighting) | `am.ate()`, `am.spans(typed=False)`; `f1` | No true negatives: kappa is undefined, pairwise F1 is not |
 | Spans with labels (NER, ATSA) | `am.spans()`, `am.atsa()`; `f1()` **and** `label_kappa()` | Separates finding spans from typing them |
@@ -359,7 +359,7 @@ evaluation script.
 ## Citation
 
 If you use agreemint, please cite it (GitHub's *Cite this repository* button gives the citation from
-[`CITATION.cff`](CITATION.cff)):
+[`CITATION.cff`](https://github.com/DS4AI-UPB/agreemint/blob/main/CITATION.cff)):
 
 ```bibtex
 @software{mocanu2026agreemint,
@@ -375,4 +375,4 @@ If you use agreemint, please cite it (GitHub's *Cite this repository* button giv
 
 ## License
 
-agreemint is released under the [MIT License](LICENSE).
+agreemint is released under the [MIT License](https://github.com/DS4AI-UPB/agreemint/blob/main/LICENSE).
