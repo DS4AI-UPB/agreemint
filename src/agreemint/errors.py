@@ -197,8 +197,8 @@ def elements_need_structure() -> OptionError:
 
 
 def unreadable_color(color, named: bool = False) -> ColorError:
-    forms = "hex ('#2a78d6'), RGB ((42, 120, 214)) or 'rgb(42, 120, 214)'" if named \
-        else "hex ('#2a78d6') or an RGB tuple ((42, 120, 214))"
+    forms = "hex ('#0e9f75'), RGB ((14, 159, 117)) or 'rgb(14, 159, 117)'" if named \
+        else "hex ('#0e9f75') or an RGB tuple ((14, 159, 117))"
     return ColorError(f"cannot read the colour {color!r}: use {forms}")
 
 

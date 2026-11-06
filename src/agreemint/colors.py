@@ -8,8 +8,8 @@ from . import errors
 __all__ = ["DEFAULT_COLORS", "DEFAULT_RAMP", "to_hex", "palette", "ramp", "set_colors", "reset_colors",
            "ink_on", "interpolate", "mix", "current_colors"]
 
-DEFAULT_COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
-DEFAULT_RAMP = ["#f0efec", "#cde2fb", "#9ec5f4", "#6da7ec", "#3987e5", "#256abf", "#184f95", "#0d366b"]
+DEFAULT_COLORS = ["#0e9f75", "#8861d0", "#eb6834", "#2a78d6", "#e34948", "#2b519c", "#eda100", "#e87ba4"]
+DEFAULT_RAMP = ["#edf5f1", "#c0e0d1", "#8ecdb2", "#49bb92", "#00a277", "#008662", "#006b4d", "#04513a"]
 DARK_TEXT, LIGHT_TEXT = "#0b0b0b", "#ffffff"
 
 _state = {"colors": None, "ramp": None}

@@ -55,6 +55,7 @@ git clone https://github.com/DS4AI-UPB/agreemint
 cd agreemint
 python -m pip install -e ".[dev]"
 pytest -q
+python docs/make_assets.py    # rebuilds the images of this README (the screenshots need Chrome)
 ```
 
 agreemint needs Python 3.11 or later and depends only on NumPy. Figures need matplotlib; Excel and Parquet files
@@ -193,8 +194,10 @@ ag.audit("audit.html", colors=["#264653", "#e76f51"], ramp=["#ffffff", "#264653"
 am.set_colors(colors=["#264653", "#e76f51"], ramp="#264653")   # for the whole session; am.reset_colors() undoes it
 ```
 
-The default series colours are checked for colour-vision deficiencies; if you choose your own, make neighbouring
-colours differ in lightness as well as hue.
+By default, series start with the mint and lavender of the logo (then orange, blue, red, navy, yellow, magenta)
+and heatmaps use a single mint gradient. The series colours are checked for colour-vision deficiencies
+(simulated protanopia and deuteranopia), with separate steps for dark mode; if you choose your own, make
+neighbouring colours differ in lightness as well as hue.
 
 <p align="center">
 <img src="docs/img/elements.png" width="420" alt="F1 per field">

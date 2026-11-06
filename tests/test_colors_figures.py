@@ -72,7 +72,18 @@ def test_audit_uses_given_colours():
         r, g, b = (int(c[i:i + 2], 16) for i in (1, 3, 5))
         assert abs(r - b) <= 1 and g <= r, c
     default = _ag().audit()
-    assert "--s1:#ff0000" not in default and "#2a78d6" in default
+    assert "--s1:#ff0000" not in default and "--s1:#0e9f75" in default
+
+
+def test_default_palette_is_mint():
+    assert co.DEFAULT_COLORS[0] == "#0e9f75"                  # slot 1: the mint of the logo
+    assert co.DEFAULT_COLORS[1] == "#8861d0"                  # slot 2: the lavender of the logo
+    ramp = co.ramp()
+    assert len(ramp) == 8 and ramp[0] == "#edf5f1" and ramp[-1] == "#04513a"
+    lightness = [sum(int(c[i:i + 2], 16) for i in (1, 3, 5)) for c in ramp]
+    assert lightness == sorted(lightness, reverse=True)       # light -> dark
+    html = am.Agreement({"a": {1: "x", 2: "y"}, "b": {1: "x", 2: "x"}}).audit()
+    assert "--info-line:#0e9f75" in html and "--s1:#0e9f75" in html and "--info-line:#2a78d6" not in html
 
 
 def test_figures_directory_pdf_default(tmp_path):
