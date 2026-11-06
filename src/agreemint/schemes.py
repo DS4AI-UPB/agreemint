@@ -145,6 +145,9 @@ class Scheme:
                 raise errors.fields_not_in_scheme(what, unknown, self.fields)
         if self.label in self.identity:
             raise errors.label_in_identity()
+        both = [f for f in self.attributes if f in self.identity]
+        if both:
+            raise errors.attribute_in_identity(both)
         if self.rating is not None and (self.rating not in known or self.rating == self.label
                                         or self.rating in self.identity or self.rating in self.spans
                                         or self.rating in self.attributes):
@@ -206,11 +209,19 @@ class Scheme:
         """
         A copy of the scheme with some options changed.
 
+        If the scheme uses the default identity (every field but the label, the rating and the attributes)
+        and ``identity`` is not among the changes, the identity is derived again from the new fields, so
+        that, for example, moving a field to the attributes also takes it out of the identity.
+
         Examples
         --------
         >>> aste().with_(case_sensitive=True).case_sensitive
         True
+        >>> aste().with_(attributes=("opinion",)).identity
+        ('aspect',)
         """
+        if "identity" not in changes and self.identity == self._default_identity():
+            changes["identity"] = None
         return replace(self, **changes)
 
     def __repr__(self):

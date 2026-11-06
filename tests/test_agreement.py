@@ -1,5 +1,7 @@
 import json
 import math
+import random
+import warnings
 from pathlib import Path
 
 import pytest
@@ -59,6 +61,28 @@ def test_lenient_matching_is_optimal_not_greedy():
     m = am.Agreement(data, am.ate(), bootstrap=0).pair("A", "B")
     assert m.detection_f1 == 0.0
     assert m.lenient_f1 == pytest.approx(1.0)
+
+
+def test_lenient_is_never_below_exact():
+    # Units whose spans are all implicit (common in ACOS) and units with two labels still count.
+    a = [(None, "food#quality", "positive", None), (("pizza", 0, 5), "food#quality", "positive", ("hot", 10, 13))]
+    b = [(None, "food#quality", "positive", None), (("wine", 20, 24), "drinks#quality", "negative", ("cold", 30, 34))]
+    m = am.Agreement({"A": {0: a}, "B": {0: b}}, am.asqp(), bootstrap=0).pair("A", "B")
+    assert m.exact_f1 == m.lenient_f1 == pytest.approx(0.5)
+    rng = random.Random(0)
+    for _ in range(200):
+        data = {who: {0: [(None if rng.random() < 0.3 else (rng.choice("abc"), s, s + rng.randint(1, 6)),
+                           rng.choice("xy"), rng.choice(["positive", "negative"]), None)
+                          for s in (rng.randint(0, 20) for _ in range(rng.randint(0, 4)))]} for who in "AB"}
+        m = am.Agreement(data, am.asqp(), bootstrap=0).pair("A", "B")
+        if not (math.isnan(m.exact_f1) or math.isnan(m.lenient_f1)):
+            assert m.lenient_f1 >= m.exact_f1 - 1e-12
+
+
+def test_text_lenient_needs_overlapping_words():
+    # "the pizza" and "the service" share "the" but cannot overlap in the text.
+    data = {"A": {0: [("the pizza", "FOOD")]}, "B": {0: [("the service", "FOOD")]}}
+    assert am.Agreement(data, am.spans(), bootstrap=0).f1(kind="lenient") == 0.0
 
 
 def test_only_shared_items_are_compared_and_none_means_not_done():
@@ -132,6 +156,13 @@ def test_span_comparison_mode():
     # every span has offsets -> offsets win (same text elsewhere is a different unit)
     ag = am.Agreement({"A": {0: [("pizza", 4, 9)]}, "B": {0: [("pizza", 30, 35)]}}, am.ate(), bootstrap=0)
     assert ag.span_modes == {"aspect": "offsets"} and ag.f1() == 0.0
+    # by text, two mentions of the same words in one item are one unit, with a warning
+    with pytest.warns(UserWarning, match="merged"):
+        am.Agreement({"A": {0: [("Paris", "LOC"), ("Paris", "LOC")]}, "B": {0: [("Paris", "LOC")]}}, am.spans())
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        am.Agreement({"A": {0: [(("Paris", 0, 5), "LOC"), (("Paris", 20, 25), "LOC")]},
+                      "B": {0: [(("Paris", 0, 5), "LOC")]}}, am.spans())
 
 
 def test_bad_input_messages():
@@ -160,6 +191,16 @@ def test_against_blocks_and_threshold():
     assert res["good"].passes is True and res["drift"].passes is False
     assert [b["score"] for b in res["drift"].blocks] == pytest.approx([1, 1, -1, -1])
     assert res["drift"].blocks[0]["range"] == (1, 10)
+    assert res["drift"].block_change == pytest.approx(-2) and "block_change_ci" not in res["drift"]
+
+
+def test_block_change_interval():
+    rng = random.Random(1)
+    ref = {i: rng.choice("xyz") for i in range(120)}
+    other = {i: v if rng.random() < 0.8 else rng.choice("xyz") for i, v in ref.items()}
+    m = am.Agreement({"ref": ref, "other": other}, bootstrap=500).against("ref", block_size=20)["other"]
+    lo, hi = m.block_change_ci
+    assert lo <= m.block_change <= hi
 
 
 def test_disagreements_and_confusion():

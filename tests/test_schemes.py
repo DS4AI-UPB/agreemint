@@ -14,6 +14,12 @@ from agreemint.schemes import PRESENT, Span, to_span
     ({"term": "burgers", "from": 4, "to": 11}, Span("burgers", 4, 11)),
     ({"text": "x", "start": -1, "end": -1}, Span("x")),
     ({"text": "null", "start": -1, "end": -1}, None),
+    (("NULL", 0, 0), None),
+    ({"text": "", "start": 3, "end": 3}, None),
+    ({"text": "", "start": 3, "end": 8}, Span(None, 3, 8)),        # empty text: the offsets give the span
+    ("nan", Span("nan")),                                           # words such as "nan" (the bread) are spans
+    (("nan", 10, 13), Span("nan", 10, 13)),
+    ({"text": "None", "start": 0, "end": 4}, Span("None", 0, 4)),
 ])
 def test_to_span(value, expected):
     assert to_span(value) == expected
@@ -51,6 +57,8 @@ def test_scheme_validation():
         am.Scheme(fields=("a", "b"), label="c")
     with pytest.raises(ValueError):
         am.Scheme(fields=("a", "b"), label="b", identity=("a", "b"))
+    with pytest.raises(ValueError, match="both identity fields and attributes"):
+        am.Scheme(fields=("a", "b", "c"), label="c", identity=("a", "b"), attributes=("b",))
     with pytest.raises(ValueError):
         am.Scheme(fields=("a",), level="ordinal")               # an ordered scale needs a label field
     with pytest.raises(ValueError):
@@ -113,6 +121,13 @@ def test_presence_and_unlabeled():
 def test_with_and_repr_and_presets():
     s = am.acsa().with_(universe=["food", "price"])
     assert s.closed and len(s.universe) == 2
+    # a default identity is derived again, so a field moved to the attributes leaves the identity...
+    moved = am.aste().with_(attributes=("opinion",))
+    assert moved.identity == ("aspect",)
+    a, b = [(("pizza", 4, 9), ("great", 14, 19), "positive")], [(("pizza", 4, 9), ("good", 14, 18), "positive")]
+    assert am.Agreement({"A": {0: a}, "B": {0: b}}, moved, bootstrap=0).f1() == 1.0
+    # ...while an identity given explicitly is kept
+    assert am.tuples(["a", "b", "c"], label="c", identity=("a",)).with_(case_sensitive=True).identity == ("a",)
     assert "acsa" in repr(s)
     assert set(am.PRESETS) >= {"aste", "asqp", "acos", "ner", "re", "labels"}
     assert am.acos is am.asqp

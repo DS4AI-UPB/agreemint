@@ -9,6 +9,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from ..bootstrap import DEFAULT_CONFIDENCE
+from ..metrics import ci_label
 from ..utils import NAN, is_missing, nanmean
 from .markup import escape, number
 
@@ -20,7 +22,8 @@ BANDS = [(0.2, "slight"), (0.4, "fair"), (0.6, "moderate"), (0.8, "substantial")
 # Krippendorff's (2004) limits for alpha: reliable data, and data for tentative conclusions.
 ALPHA_RELIABLE, ALPHA_TENTATIVE = 0.8, 0.667
 # Gap between two measures reported as a detection, labeling or boundary problem; change between the first and
-# last block reported as drift; distance of an annotator's mean below the others.
+# last block reported as a trend when no bootstrap interval is available; distance of an annotator's mean below
+# the others.
 GAP, DRIFT, WEAK_ANNOTATOR = 0.1, 0.15, 0.15
 # High observed agreement with low kappa is reported as the kappa paradox (Feinstein and Cicchetti 1990).
 PARADOX_OBSERVED, PARADOX_KAPPA = 0.85, 0.5
@@ -168,9 +171,10 @@ def _open_set_kappa(c: _Context):
     s = c.scheme
     if s.label is None or s.closed or s.single:
         return []
-    return [(INFO, "Kappa here runs over the units either annotator marked (unmarked = 'None'). With no "
-                   "'both said None' cases, every missed unit lowers it; read it together with detection F1 "
-                   "and label agreement on matched units.")]
+    return [(INFO, "Kappa here runs over the units either annotator marked, with 'not marked' as a category. "
+                   "No unit is 'not marked' by both, so every missed unit lowers it, and it can fall below 0 even "
+                   "when all labels agree; read it together with detection F1 and label agreement on matched "
+                   "units.")]
 
 
 def _reference_threshold(c: _Context):
@@ -183,24 +187,37 @@ def _reference_threshold(c: _Context):
     return [(WARN, f"Below the threshold of {c.threshold:g} against the reference: {names}.")]
 
 
-def _trend(name, scores):
-    first, last = scores[0], scores[-1]
-    if last - first > DRIFT:
-        return (INFO, f"{escape(name)} improves over time ({number(first)} in the first block, "
-                      f"{number(last)} in the last).")
-    if first - last > DRIFT:
-        return (WARN, f"{escape(name)} drifts away from the reference ({number(first)} in the first block, "
-                      f"{number(last)} in the last): fatigue or a changed reading of the guidelines.")
-    return None
+def _changed(m: dict, change: float) -> bool:
+    # With a bootstrap interval for the change between the first and last block, a trend is reported only when
+    # the interval excludes 0 (blocks of a few dozen items vary a lot by chance); without one, the change must
+    # exceed DRIFT.
+    ci = m.get("block_change_ci")
+    if ci is not None and _defined(*ci):
+        return ci[0] > 0 or ci[1] < 0
+    return abs(change) > DRIFT
+
+
+def _trend(name, m: dict, first: float, last: float, ci_label: str):
+    change = last - first
+    if not _changed(m, change):
+        return None
+    ci = m.get("block_change_ci")
+    detail = (f"{number(first)} in the first block, {number(last)} in the last; change {number(change)}"
+              + (f", {ci_label} [{number(ci[0])}, {number(ci[1])}]" if ci is not None and _defined(*ci) else ""))
+    if change > 0:
+        return (INFO, f"{escape(name)} agrees more with the reference over time ({detail}).")
+    return (WARN, f"{escape(name)} drifts away from the reference ({detail}). Look at this annotator's recent "
+                  f"disagreements.")
 
 
 def _reference_trends(c: _Context):
     if not c.against:
         return []
     out = []
+    label = ci_label(getattr(c.ag, "confidence", DEFAULT_CONFIDENCE))
     for name, m in c.against.items():
         scores = [b["score"] for b in m.get("blocks", []) if not math.isnan(b["score"])]
-        trend = _trend(name, scores) if len(scores) >= MIN_BLOCKS else None
+        trend = _trend(name, m, scores[0], scores[-1], label) if len(scores) >= MIN_BLOCKS else None
         if trend:
             out.append(trend)
     return out

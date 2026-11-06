@@ -173,6 +173,11 @@ def label_in_identity() -> SchemeError:
     return SchemeError("the label cannot be part of the identity")
 
 
+def attribute_in_identity(names) -> SchemeError:
+    """SchemeError: "fields <names> cannot be both identity fields and attributes"."""
+    return SchemeError(f"fields {names} cannot be both identity fields and attributes")
+
+
 def level_needs_single_label() -> SchemeError:
     """SchemeError: "ordinal/interval/ratio levels need a label field"."""
     return SchemeError("ordinal/interval/ratio levels need a label field")

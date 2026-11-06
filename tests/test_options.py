@@ -105,6 +105,16 @@ def test_span_overlap_threshold_with_text():
     p, q = Span("the pizza"), Span("pizza place")                        # 1 shared of 3 tokens
     assert p.overlaps(q, "text")
     assert not p.overlaps(q, "text", min_overlap=0.5)
+    assert Span("the thin pizza").overlaps(Span("thin pizza"), "text", min_overlap=0.6)   # 2 of 3 tokens
+
+
+# Without offsets, two spans overlap only if their words could overlap in the text: one inside the other, or the
+# end of one being the start of the other.
+@pytest.mark.parametrize("x,y,overlap", [
+    ("the pizza", "pizza", True), ("thin crust pizza", "crust pizza", True),
+    ("great thin crust", "thin crust pizza", True), ("the pizza", "the service", False), ("pizza", "wine", False)])
+def test_text_spans_overlap_only_where_they_could_in_the_text(x, y, overlap):
+    assert Span(x).overlaps(Span(y), "text") is overlap
 
 
 def test_min_overlap_changes_lenient_f1_only():

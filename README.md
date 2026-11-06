@@ -263,8 +263,9 @@ correlation, and `continuous_f1`, which equals DimABSA's cF1 when one annotator 
 A tuple can be positional (in the order above), a dict keyed by field name (common aliases such as `sentiment`,
 `target` and `head_category` are understood), or, for one-field schemes, the bare value. A span is text
 (`"pizza"`), offsets (`(4, 9)`), both (`("pizza", 4, 9)`) or a dict (`{"term": "pizza", "from": 4, "to": 9}`);
-`"NULL"` marks an implicit span. Spans are compared by offsets when every span has them, otherwise by
-case-insensitive text.
+`"NULL"` or an empty string marks an implicit span. Spans are compared by offsets when every span has them,
+otherwise by case-insensitive text; with text, repeated mentions of the same words in one item become one unit,
+and agreemint warns when that happens.
 
 Any other task is a scheme of your own:
 
@@ -310,13 +311,18 @@ sphinx-build -b html docs docs/_build/html
   agreemint returns `nan`. `Agreement(..., degenerate="one")` returns 1.0 when the agreement is perfect instead,
   as many annotation tools do.
 * **Kappa on open span tasks** runs over the units either annotator marked, with "not marked" as a label, as
-  is common in the literature. It never contains "both said none", so every missed unit lowers it; read it
-  together with detection F1 and label agreement on matched units.
+  is common in the literature. It never contains "both said none", so every missed unit lowers it, and it can
+  fall below 0 even when every label agrees; read it together with detection F1 and label agreement on matched
+  units.
 * **Several labels on one unit** (two sentiments for one category) are kept as a combined label
   (`negative|positive`), so no annotation silently replaces another.
-* **Lenient F1** uses a maximum matching between overlapping spans with the same label, so the result does not
-  depend on the order of the tuples. `Agreement(..., min_overlap=0.5)` requires an intersection over union of at
-  least 0.5 instead of any overlap.
+* **Lenient F1** uses a maximum matching between labeled tuples whose spans overlap and whose labels agree, so
+  the result does not depend on the order of the tuples, and it has the denominator of exact F1, so it is never
+  below it. Without offsets, two spans overlap when one lies inside the other or the end of one is the start of
+  the other ("the pizza" and "pizza", not "the pizza" and "the service"). `Agreement(..., min_overlap=0.5)`
+  requires an intersection over union of at least 0.5 instead of any overlap.
+* **Trends over blocks** against a reference are reported on the audit page only when the bootstrap interval
+  of the change from the first to the last block excludes zero (`against(...)["name"].block_change_ci`).
 * **Intervals** are percentile bootstrap intervals over items (1000 resamples, fixed seed), so the same data
   always give the same interval. Resamples in which a statistic is undefined are left out, and their number is
   reported (`score_ci_undefined`); `confidence=` changes the level.

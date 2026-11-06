@@ -1,6 +1,7 @@
 """The `Agreement` class: all agreement measures for one set of annotations and one scheme."""
 from __future__ import annotations
 
+import warnings
 from collections.abc import Hashable, Mapping
 from itertools import combinations
 from pathlib import Path
@@ -10,7 +11,7 @@ import numpy as np
 from . import coefficients as co
 from . import errors
 from .bootstrap import DEFAULT_CONFIDENCE, interval, item_samples
-from .compare import DEFAULT_SEED, MISSING, as_coded, compare, label_of
+from .compare import DEFAULT_SEED, MISSING, as_coded, compare, label_of, score_samples
 from .metrics import Metrics, Report, mean_over_pairs, passes
 from .schemes import ItemUnits, Scheme, resolve_scheme
 from .utils import NAN, check_choice, is_missing, nanmean, sorted_keys, sorted_values
@@ -76,6 +77,17 @@ class Agreement:
         self._units: dict[Hashable, dict[Hashable, ItemUnits]] = {
             annotator: {item: self.scheme.units(rows, self.span_modes) for item, rows in items.items()}
             for annotator, items in self._rows.items()}
+        self._warn_merged_mentions()
+
+    def _warn_merged_mentions(self) -> None:
+        if "text" not in self.span_modes.values():
+            return
+        merged = sum(len(rows) - len(self._units[a][i].units)
+                     for a, items in self._rows.items() for i, rows in items.items())
+        if merged:
+            warnings.warn(f"{merged} annotation(s) repeat the span text of another annotation in the same item and "
+                          f"were merged with it, because spans are compared by text; give character offsets to "
+                          f"keep repeated mentions apart.", UserWarning, stacklevel=3)
 
     @staticmethod
     def _triples(data):
@@ -594,7 +606,9 @@ class Agreement:
         -------
         dict
             ``{annotator: Metrics}``, with ``blocks`` (a list of `Metrics` with their item ``range``) when
-            ``block_size`` is given.
+            ``block_size`` is given. With two blocks or more, ``block_change`` is the score of the last block
+            minus that of the first and, with bootstrap, ``block_change_ci`` its percentile interval (each of
+            the two blocks resampled on its own).
         """
         rounds = self._rounds(bootstrap)
         return {name: self._against_one(reference, name, rounds, block_size, threshold)
@@ -607,7 +621,25 @@ class Agreement:
             metrics["passes"] = passes(metrics["score"], threshold)
         if block_size:
             metrics["blocks"] = self._blocks(reference, name, items, block_size, threshold)
+            if len(metrics["blocks"]) >= 2:
+                metrics.update(self._block_change(reference, name, items, block_size, rounds))
         return metrics
+
+    # Change of the score from the first block to the last, with a bootstrap interval: the two blocks share no
+    # items, so each is resampled on its own and the interval is that of the differences.
+    def _block_change(self, reference, name, items, block_size, rounds) -> dict:
+        first = items[:block_size]
+        last = items[(len(items) - 1) // block_size * block_size:]
+        scores = [self._metrics(reference, name, 0, chunk)["score"] for chunk in (first, last)]
+        out = {"block_change": scores[1] - scores[0]}
+        if rounds:
+            samples = [score_samples(self._pairs(reference, name, chunk), self.scheme, rounds=rounds, seed=seed,
+                                     degenerate=self.degenerate, span_modes=self.span_modes)
+                       for chunk, seed in ((first, self.seed), (last, self.seed + 1))]
+            out["block_change_ci"], undefined = interval(samples[1] - samples[0], self.confidence)
+            if undefined:
+                out["block_change_ci_undefined"] = undefined
+        return out
 
     def _blocks(self, reference, name, items, block_size, threshold) -> list[Metrics]:
         blocks = []

@@ -51,6 +51,21 @@ def test_findings_flag_weak_annotator_and_drift():
     assert "Below the threshold" in text
 
 
+def test_trends_are_reported_only_beyond_chance():
+    # With intervals, an annotator whose error rate does not change is rarely reported as improving or drifting...
+    def round_of(seed, drift):
+        rng = random.Random(seed)
+        ref = {i: rng.choice("xyz") for i in range(120)}
+        other = {i: v if rng.random() > 0.2 + drift * i / 120 else rng.choice([c for c in "xyz" if c != v])
+                 for i, v in ref.items()}
+        ag = am.Agreement({"ref": ref, "eva": other}, bootstrap=300)
+        return " ".join(t for _, t in findings(ag, against=ag.against("ref", block_size=20)))
+    reported = sum(("over time" in text) or ("drifts away" in text) for text in map(lambda s: round_of(s, 0), range(20)))
+    assert reported <= 3
+    # ...while a real drift is
+    assert "eva drifts away from the reference" in round_of(3, 0.8)
+
+
 def test_audit_html(tmp_path):
     data = _boundary_data()
     data["C"] = {i: v for i, v in data["A"].items() if i % 4}

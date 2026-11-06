@@ -9,7 +9,9 @@ from .utils import first_present, fold_case, is_int, squash_spaces
 
 __all__ = ["Span", "to_span", "NULL_STRINGS"]
 
+#: Strings that stand for an empty value (used for ratings and whole cells).
 NULL_STRINGS = {"", "null", "none", "nan"}
+NULL_SPAN_STRINGS = {"", "null"}
 TEXT_KEYS = ("text", "term", "span", "mention", "value", "phrase")
 START_KEYS = ("start", "from", "begin", "start_char", "start_offset")
 END_KEYS = ("end", "to", "end_char", "end_offset")
@@ -21,8 +23,24 @@ def normalize_text(s, case_sensitive: bool) -> str:
 
 
 def is_null_text(text) -> bool:
-    """Whether a string stands for an implicit (empty) span, such as ``""`` or ``"NULL"``."""
-    return str(text).strip().lower() in NULL_STRINGS
+    """Whether a string stands for an implicit (empty) span: ``""`` or ``"NULL"``."""
+    return str(text).strip().lower() in NULL_SPAN_STRINGS
+
+
+def _token_overlap(x: list, y: list) -> int:
+    """
+    Number of tokens two spans share if they can overlap in the text: one token sequence inside the other, or the
+    end of one equal to the start of the other. Spans that only share a token elsewhere ("the pizza" and "the
+    service") cannot overlap and give 0.
+    """
+    short, long_ = (x, y) if len(x) <= len(y) else (y, x)
+    n = len(short)
+    if any(long_[i:i + n] == short for i in range(len(long_) - n + 1)):
+        return n
+    for k in range(n - 1, 0, -1):
+        if x[-k:] == y[:k] or y[-k:] == x[:k]:
+            return k
+    return 0
 
 
 @dataclass(frozen=True)
@@ -74,7 +92,8 @@ class Span:
         other : Span
             The other span.
         mode : {"offsets", "text"}
-            Compare character ranges, or sets of (normalized) tokens.
+            Compare character ranges or, without offsets, the (normalized) token sequences: the spans
+            overlap if one is inside the other or the end of one is the start of the other.
         case_sensitive : bool
             For text mode.
         min_overlap : float
@@ -91,8 +110,14 @@ class Span:
         True
         >>> Span("the pizza", 0, 9).overlaps(Span("pizza", 4, 9), "offsets", min_overlap=0.6)
         False
+        >>> Span("the pizza").overlaps(Span("pizza"), "text")
+        True
+        >>> Span("the pizza").overlaps(Span("the service"), "text")
+        False
         """
         if mode == "offsets":
+            if (self.start, self.end) == (other.start, other.end):
+                return True  # the same range, even an empty one
             if not (self.start < other.end and other.start < self.end):
                 return False
             if not min_overlap:
@@ -101,13 +126,13 @@ class Span:
             shared = min(self.end, other.end) - max(self.start, other.start)
             covered = max(self.end, other.end) - min(self.start, other.start)
             return covered > 0 and shared / covered >= min_overlap
-        mine = set(normalize_text(self.text, case_sensitive).split())
-        theirs = set(normalize_text(other.text, case_sensitive).split())
-        shared = mine & theirs
+        mine = normalize_text(self.text, case_sensitive).split()
+        theirs = normalize_text(other.text, case_sensitive).split()
+        shared = _token_overlap(mine, theirs)
         if not shared:
             return False
-        # Without offsets, overlap is measured on the sets of tokens.
-        return not min_overlap or len(shared) / len(mine | theirs) >= min_overlap
+        # Without offsets, overlap is measured in tokens: shared tokens over the tokens of both spans together.
+        return not min_overlap or shared / (len(mine) + len(theirs) - shared) >= min_overlap
 
     def __str__(self):
         if self.text is not None and self.has_offsets:
@@ -171,7 +196,14 @@ def _offsets(start, end, raw) -> tuple[int | None, int | None]:
 
 def _make_span(text, start, end, raw) -> Span | None:
     if text is not None and is_null_text(text):
-        return None
+        if str(text).strip():
+            return None  # "NULL": an implicit span
+        # Empty text: a span given by its offsets alone, if they have positive width; implicit otherwise.
+        try:
+            start, end = _offsets(start, end, raw)
+        except errors.SpanError:
+            return None
+        return Span(None, start, end) if start is not None and end > start else None
     start, end = _offsets(start, end, raw)
     if text is None and start is None:
         return None

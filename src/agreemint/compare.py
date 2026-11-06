@@ -16,7 +16,7 @@ from .bootstrap import DEFAULT_CONFIDENCE, f1_samples, interval, kappa_samples
 from .schemes import ItemUnits, Scheme
 from .utils import NAN, max_matching, mean_or_nan, sorted_keys, sorted_values
 
-__all__ = ["compare", "MISSING", "NOT_MARKED", "DEFAULT_SEED", "label_of", "as_coded"]
+__all__ = ["compare", "score_samples", "MISSING", "NOT_MARKED", "DEFAULT_SEED", "label_of", "as_coded"]
 
 MISSING = None
 # Category used for 'not marked' where a coefficient needs a value; the NUL character keeps it apart from any
@@ -125,13 +125,16 @@ class _PairTally:
             counts.add(len(ea & eb), len(ea), len(eb))
 
     def _add_lenient(self, a: dict, b: dict) -> None:
-        spans_a = [u for u in a.values() if u.has_span]
-        spans_b = [u for u in b.values() if u.has_span]
+        # Lenient F1 relaxes exact-tuple F1, so it works on the same labeled tuples (one per unit and label) and
+        # is never below it; a tuple whose spans are all implicit matches only a tuple with the same identity.
+        tuples_a = [(u, c) for u in a.values() for c in sorted_values(u.classes)]
+        tuples_b = [(u, c) for u in b.values() for c in sorted_values(u.classes)]
         # A maximum bipartite matching, so that the count does not depend on the order of the units.
-        self.lenient.add(max_matching(spans_a, spans_b, self._overlapping), len(spans_a), len(spans_b))
+        self.lenient.add(max_matching(tuples_a, tuples_b, self._overlapping), len(tuples_a), len(tuples_b))
 
-    def _overlapping(self, u, v) -> bool:
-        if u.cls != v.cls or any(u.identity[k] != v.identity[k] for k in self.fixed_positions):
+    def _overlapping(self, x, y) -> bool:
+        (u, label_u), (v, label_v) = x, y
+        if label_u != label_v or any(u.identity[k] != v.identity[k] for k in self.fixed_positions):
             return False
         for f, p, q in zip(self.span_fields, u.spans, v.spans):
             if (p is None) != (q is None):
@@ -256,6 +259,28 @@ def _interval_metrics(t: _PairTally, rounds: int, seed: int, degenerate: str, co
     if confidence != DEFAULT_CONFIDENCE:
         res["ci_level"] = confidence
     return res
+
+
+def score_samples(pairs: Sequence[tuple[ItemUnits, ItemUnits]], scheme: Scheme, *, rounds: int, seed: int,
+                  degenerate: str = "nan", span_modes: dict | None = None) -> np.ndarray:
+    """
+    The headline score (kappa on the union of units, or detection F1) on ``rounds`` item resamples.
+
+    Used to compare blocks of items: two blocks resampled independently give the bootstrap
+    distribution of the change between them.
+
+    Returns
+    -------
+    numpy.ndarray
+        One value per resample (``nan`` where the score is undefined).
+    """
+    tally = _PairTally(scheme, span_modes or {})
+    for ua, ub in pairs:
+        tally.add(ua, ub)
+    if scheme.headline == "f1":
+        return f1_samples(tally.detection_items, rounds, seed, degenerate)
+    samples = kappa_samples(tally.kappa_items, rounds, seed, degenerate)
+    return samples if len(samples) else np.full(rounds, NAN)
 
 
 def compare(pairs: Sequence[tuple[ItemUnits, ItemUnits]], scheme: Scheme, *, degenerate: str = "nan",
