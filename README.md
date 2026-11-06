@@ -355,6 +355,12 @@ the docstring examples. The ACSA, ATSA and ASTE metrics, bootstrap intervals inc
 annotation tool that agreemint was extracted from, and continuous F1 reproduces the cF1 of the official DimABSA
 evaluation script.
 
+## Contributing
+
+Bug reports, questions and pull requests are welcome: see [CONTRIBUTING.md](https://github.com/DS4AI-UPB/agreemint/blob/main/CONTRIBUTING.md) and the
+[code of conduct](https://github.com/DS4AI-UPB/agreemint/blob/main/CODE_OF_CONDUCT.md). Changes between versions are listed in
+[CHANGELOG.md](https://github.com/DS4AI-UPB/agreemint/blob/main/CHANGELOG.md).
+
 ## Citation
 
 If you use agreemint, please cite it (GitHub's *Cite this repository* button gives the citation from
