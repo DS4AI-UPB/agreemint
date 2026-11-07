@@ -305,8 +305,11 @@ class Scheme:
                    else self._norm(v)) for f, v in row.items()}
         # Numeric labels read from text files ('3') become numbers, so that interval and ratio alpha and numeric
         # orders work.
-        if self.single and self._numeric_labels:
-            out = {f: _as_number(v) for f, v in out.items()}
+        if self._numeric_labels:
+            if self.single:
+                out = {f: _as_number(v) for f, v in out.items()}
+            elif self.label in out:
+                out[self.label] = _as_number(out[self.label])
         for f, default in self.defaults.items():
             value = out.get(f)
             if value is None:

@@ -1,5 +1,6 @@
 """Reading annotations: every layout and format, the presets, and the ACAT fixture files."""
 import json
+import warnings
 from pathlib import Path
 
 import pytest
@@ -140,12 +141,53 @@ def test_label_studio_choices_and_annotator_dicts():
     assert data == {"ana@lab.ro": {1: "pos", 2: "neg"}, "ion@lab.ro": {1: "pos", 2: "neu"}}
 
 
+def test_label_studio_relations():
+    data = am.read(FMT / "label_studio_ner.json", am.relations(), preset="label_studio")
+    assert data["7"][101] == [{"head": {"text": "Maria Pop", "start": 0, "end": 9}, "head_type": "PER",
+                               "relation": None, "tail": {"text": "Contoso", "start": 19, "end": 26},
+                               "tail_type": "ORG"}]                   # the relation has no label
+    assert data["9"][101] == []
+
+
+def test_label_studio_relation_direction_and_label():
+    def annotation(who, direction):
+        pizza = {"id": "a", "type": "labels", "value": {"start": 4, "end": 9, "text": "pizza", "labels": ["FOOD"]}}
+        maria = {"id": "b", "type": "labels", "value": {"start": 24, "end": 29, "text": "Maria", "labels": ["PER"]}}
+        relation = {"type": "relation", "from_id": "a", "to_id": "b", "direction": direction, "labels": ["served_by"]}
+        return {"completed_by": who, "result": [pizza, maria, relation]}
+    task = {"id": 1, "data": {"text": "The pizza was served by Maria."},
+            "annotations": [annotation("ana", "right"), annotation("ion", "left")]}
+    data = am.read([task], am.relations(), preset="label_studio")
+    assert data["ana"][1][0]["head"]["text"] == "pizza" and data["ana"][1][0]["relation"] == "served_by"
+    assert data["ion"][1][0]["head"]["text"] == "Maria"               # drawn from the second region to the first
+    m = am.Agreement(data, am.relations(), bootstrap=0).pair("ana", "ion")
+    assert m.detection_f1 == 1.0 and m.label_agreement_matched == 0.0
+    assert m.label_agreement_ignoring_direction == 1.0
+
+
 def test_doccano_offsets_get_text():
     data = am.read({"ana": FMT / "doccano_ana.jsonl", "ion": FMT / "doccano_ion.jsonl"}, am.spans(), preset="doccano")
     assert data["ana"][1][0]["entity"] == {"text": "Maria Pop", "start": 0, "end": 9}
     m = am.Agreement(data, am.spans(), bootstrap=0).pair("ana", "ion")
     assert m.detection_f1 == pytest.approx(2 * 1 / 6)
     assert m.lenient_f1 == pytest.approx(2 * 2 / 6)                    # "Maria" overlaps "Maria Pop"
+
+
+def test_doccano_entities_and_relations(tmp_path):
+    record = {"id": 1, "text": "The pizza was served by Maria.",
+              "entities": [{"id": 10, "label": "FOOD", "start_offset": 4, "end_offset": 9},
+                           {"id": 11, "label": "PER", "start_offset": 24, "end_offset": 29}],
+              "relations": [{"id": 5, "from_id": 10, "to_id": 11, "type": "served_by"}]}
+    path = tmp_path / "ana.jsonl"
+    path.write_text(json.dumps(record) + "\n" + json.dumps({"id": 2, "text": "Unseen."}) + "\n")
+    spans = am.read(path, am.spans(), preset="doccano")
+    assert spans["ana"][1] == [{"entity": {"text": "pizza", "start": 4, "end": 9}, "type": "FOOD"},
+                               {"entity": {"text": "Maria", "start": 24, "end": 29}, "type": "PER"}]
+    relations = am.read(path, am.relations(), preset="doccano")
+    assert relations["ana"][1] == [{"head": {"text": "pizza", "start": 4, "end": 9}, "head_type": "FOOD",
+                                    "relation": "served_by", "tail": {"text": "Maria", "start": 24, "end": 29},
+                                    "tail_type": "PER"}]
+    assert 2 not in spans["ana"] and 2 not in relations["ana"]         # no entities or relations: not annotated
 
 
 def test_prodigy_drops_rejected():
@@ -185,6 +227,14 @@ def test_conll_files():
     assert m.detection_f1 == pytest.approx(2 * 3 / 9)
 
 
+def test_conll_files_with_untyped_tags(tmp_path):
+    (tmp_path / "ana.conll").write_text("The O\npizza B\ncrust I\nwas O\ngreat O\n\n")
+    (tmp_path / "ion.conll").write_text("The O\npizza B-ASP\ncrust I-ASP\nwas O\ngreat O\n\n")
+    data = am.read({"ana": tmp_path / "ana.conll", "ion": tmp_path / "ion.conll"}, am.ate())
+    assert data["ana"]["The pizza crust was great"] == [("pizza crust", 4, 15)]
+    assert am.Agreement(data, am.ate(), bootstrap=0).f1() == 1.0       # typed or not, the same aspect
+
+
 def test_brat_directories():
     src = {"ana": FMT / "brat_ana", "ion": FMT / "brat_ion"}
     ents = am.Agreement.read(src, am.spans(), bootstrap=0)
@@ -192,6 +242,11 @@ def test_brat_directories():
     assert ents._rows["ana"]["doc2"][1]["entity"].end == 20            # discontinuous: outer bounds
     rels = am.Agreement.read(src, am.relations(), bootstrap=0).pair("ana", "ion")
     assert rels.detection_f1 == 1.0 and rels.label_agreement_matched == 0.0
+
+
+def test_discontinuous_brat_entities_warn():
+    with pytest.warns(UserWarning, match="discontinuous"):
+        am.read({"ana": FMT / "brat_ana"}, am.spans())
 
 
 def test_acat_preset_and_bio_in_json():
@@ -232,6 +287,41 @@ def test_peek_shows_paths():
     assert "coder = 'ana'" in io.peek(FMT / "triplets_long.csv")
 
 
+def test_reading_nothing_is_an_error(tmp_path):
+    path = tmp_path / "ana.jsonl"
+    path.write_text(json.dumps({"id": 1, "text": "No labels here."}) + "\n")
+    with pytest.raises(ValueError, match="no annotations found"):
+        am.read(path, am.spans(), preset="doccano")
+
+
+def test_offsets_must_be_whole_numbers():
+    rows = [{"annotator": "a", "id": 1, "entity": "pizza", "entity_start": 4.0, "entity_end": 9.0, "type": "FOOD"}]
+    assert am.read(rows, am.spans())["a"][1][0]["entity"] == {"text": "pizza", "start": 4, "end": 9}
+    rows[0]["entity_start"] = 4.7
+    with pytest.raises(ValueError, match="whole number"):
+        am.read(rows, am.spans())
+
+
+def test_span_text_that_contradicts_its_offsets_warns():
+    rows = [{"annotator": who, "id": 1, "text": "The pizza was great", "entity": word, "entity_start": 4,
+             "entity_end": 9, "type": "FOOD"} for who, word in (("a", "Pizza "), ("b", "pasta"))]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        am.read(rows[:1], am.spans(), text="text")                      # case and spaces aside, the same text
+    with pytest.warns(UserWarning, match="differs from the item text"):
+        am.read(rows, am.spans(), text="text")
+
+
+def test_an_item_annotated_twice_by_one_annotator_warns():
+    span = {"type": "labels", "value": {"start": 4, "end": 9, "text": "pizza", "labels": ["FOOD"]}}
+    wider = {"type": "labels", "value": {"start": 0, "end": 9, "text": "The pizza", "labels": ["FOOD"]}}
+    task = {"id": 1, "data": {"text": "The pizza was great."},
+            "annotations": [{"completed_by": 1, "result": [span]}, {"completed_by": 1, "result": [wider]}]}
+    with pytest.warns(UserWarning, match="merged"):
+        data = am.read([task], am.spans(), preset="label_studio")
+    assert len(data["1"][1]) == 2
+
+
 # ------------------------------------------------------------------------ formats and helpers
 def test_parse_acat_strings():
     assert io.parse_acat("acsa", "food:positive:0;price:negative:1;service:neutral") == [
@@ -264,6 +354,12 @@ def test_bio_token_offsets_and_length_check():
     assert io.bio_to_spans(["a", "b"], ["B-X", "I-X"], char_offsets=False) == [(("a b", 0, 2), "X")]
     with pytest.raises(ValueError):
         io.bio_to_spans(["a"], ["O", "O"])
+
+
+def test_untyped_bio_tags():
+    assert io.bio_to_spans(["the", "pizza", "crust", "was", "great"], ["O", "B", "I", "O", "O"]) == [
+        (("pizza crust", 4, 15), None)]
+    assert io.bio_to_spans(["pizza", "is", "good"], ["S", "O", "O"]) == [(("pizza", 0, 5), None)]
 
 
 def test_read_records_formats(tmp_path):

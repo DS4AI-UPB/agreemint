@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from itertools import combinations
 
 import numpy as np
@@ -9,9 +10,10 @@ import numpy as np
 from ..bootstrap import DEFAULT_CONFIDENCE
 from ..colors import current_colors, palette, ramp as ramp_stops
 from ..metrics import ci_label
-from ..utils import is_missing
+from ..utils import check_choice, is_missing
 from ..version import __version__
 from . import charts
+from .download import SCRIPT
 from .findings import HEADLINE_NAMES, WARN, findings
 from .logo import LOGO
 from .markup import details, escape, interval, lines_of, number, number_cell, shorten, table
@@ -20,6 +22,11 @@ from .theme import CSS, color_overrides
 __all__ = ["audit_html"]
 
 MAX_CONFUSION_LABELS = 25
+THEMES = ("light", "dark")
+DOWNLOAD_BUTTONS = ("<div class='dl'>"
+                    "<button type='button' data-format='png' title='The chart as a PNG image'>Download PNG</button>"
+                    "<button type='button' data-format='svg' title='The chart as an SVG image'>Download SVG</button>"
+                    "</div>")
 PAIR_METRICS = {"score": "score", "cohen_kappa": "kappa", "krippendorff_alpha": "alpha", "gwet_ac1": "AC1",
                 "observed_agreement": "observed", "detection_f1": "detection F1",
                 "label_agreement_matched": "label agr. (matched)", "exact_f1": "exact F1", "lenient_f1": "lenient F1"}
@@ -39,8 +46,20 @@ DISAGREEMENTS_NOTE = ("<h2>Disagreements to adjudicate</h2><p class='note'>Items
                       "units only one annotator marked, and units both marked with different labels.</p>")
 
 
+def _file_name(text) -> str:
+    """A file name made of the letters, digits, dashes and underscores of ``text``."""
+    return re.sub(r"[^\w-]+", "_", str(text)).strip("_") or "chart"
+
+
+def _figure(name, chart: str) -> str:
+    """A chart with its download buttons; ``name`` is the file name of the downloaded image."""
+    return f"<figure class='fig' data-name='{escape(_file_name(name))}'>{DOWNLOAD_BUTTONS}{chart}</figure>"
+
+
 class _AuditPage:
-    def __init__(self, ag, *, reference, block_size, threshold, title, max_examples, colors, ramp):
+    def __init__(self, ag, *, reference, block_size, threshold, title, max_examples, colors, ramp, theme):
+        check_choice("theme", theme, THEMES)
+        self.theme = theme
         self.ag, self.scheme = ag, ag.scheme
         self.reference, self.block_size, self.threshold = reference, block_size, threshold
         self.max_examples = max_examples
@@ -63,8 +82,9 @@ class _AuditPage:
 
     def _head(self) -> str:
         s = self.scheme
-        return (f"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' "
-                f"content='width=device-width,initial-scale=1'><title>{escape(self.title)}</title>"
+        return (f"<!doctype html><html lang='en' data-theme='{self.theme}'><head><meta charset='utf-8'>"
+                "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                f"<title>{escape(self.title)}</title>"
                 f"<style>{CSS}{color_overrides(self.colors)}</style></head>"
                 f"<body><main><header><div><h1>{escape(self.title)}</h1>"
                 f"<p class='sub'>{len(self.names)} annotators · {len(self.ag.items)} items · scheme "
@@ -102,7 +122,7 @@ class _AuditPage:
     def _pairs(self) -> str:
         if not self.report.pairs:
             return ""
-        heat = self._pair_heatmap() if len(self.names) > 2 else ""
+        heat = _figure("pairwise_score", self._pair_heatmap()) if len(self.names) > 2 else ""
         return PAIRS_NOTE + heat + self._pair_table()
 
     def _pair_heatmap(self) -> str:
@@ -147,7 +167,7 @@ class _AuditPage:
         if self.scheme.single:
             return ""
         items = self._element_bars()
-        return ELEMENTS_NOTE + charts.bars(items) if items else ""
+        return ELEMENTS_NOTE + _figure("elements", charts.bars(items)) if items else ""
 
     def _confusion(self) -> str:
         matrix, labels = self.ag.confusion()
@@ -164,7 +184,7 @@ class _AuditPage:
                                                   f"({v:.0%} of the row)",
                               stops=self.stops)
         rows = [[escape(shown[i])] + [str(int(matrix[i, j])) for j in range(k)] for i in range(k)]
-        return CONFUSION_NOTE + heat + details("Counts as a table", table([""] + shown, rows))
+        return CONFUSION_NOTE + _figure("confusion", heat) + details("Counts as a table", table([""] + shown, rows))
 
     def _reference_row(self, name, result) -> list[str]:
         if not result.get("n_items"):
@@ -194,8 +214,8 @@ class _AuditPage:
                              n_colors=self.n_colors)
         width = max(len(v) for v in series.values())
         rows = [[escape(n)] + [number(v) for v in vs] for n, vs in series.items()]
-        return note + chart + details("Blocks as a table",
-                                      table(["annotator"] + [str(i + 1) for i in range(width)], rows))
+        return note + _figure(f"blocks_{self.reference}", chart) + details(
+            "Blocks as a table", table(["annotator"] + [str(i + 1) for i in range(width)], rows))
 
     def _compared_pairs(self) -> list[tuple]:
         if self.reference is not None:
@@ -241,11 +261,11 @@ class _AuditPage:
 
     def _footer(self) -> str:
         return (f"<footer>agreemint {__version__} · generated {dt.datetime.now().strftime('%Y-%m-%d %H:%M')}</footer>"
-                "</main></body></html>")
+                f"</main><script>{SCRIPT}</script></body></html>")
 
 
 def audit_html(ag, *, reference=None, block_size=None, threshold=None, title=None, max_examples: int = 25,
-               colors=None, ramp=None) -> str:
+               colors=None, ramp=None, theme: str = "light") -> str:
     """The audit page of an `Agreement` as an HTML string; see `Agreement.audit`."""
     return _AuditPage(ag, reference=reference, block_size=block_size, threshold=threshold, title=title,
-                      max_examples=max_examples, colors=colors, ramp=ramp).render()
+                      max_examples=max_examples, colors=colors, ramp=ramp, theme=theme).render()

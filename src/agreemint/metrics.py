@@ -16,7 +16,10 @@ INTERVAL_KEYS = ("ci_level",)
 def format_value(v) -> str:
     """Format a number, interval or dict of numbers with three decimals, as the printed results do."""
     if isinstance(v, float):
-        return "nan" if math.isnan(v) else f"{v:.3f}"
+        if math.isnan(v):
+            return "nan"
+        # A coefficient that is zero up to rounding error prints as 0.000, not -0.000.
+        return f"{v:.3f}" if abs(v) >= 5e-4 else "0.000"
     if isinstance(v, tuple) and len(v) == 2 and all(isinstance(x, float) for x in v):
         return f"[{format_value(v[0])}, {format_value(v[1])}]"
     if isinstance(v, dict):

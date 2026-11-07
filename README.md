@@ -148,10 +148,11 @@ and anything you pass overrides them:
 
 ```python
 am.read("export.json", am.spans(), preset="label_studio")       # tasks -> annotations -> result
-am.read({"ana": "ana.jsonl", "ion": "ion.jsonl"}, am.spans(), preset="doccano")
+am.read("export.json", am.relations(), preset="label_studio")   # relations between the labeled spans
+am.read({"ana": "ana.jsonl", "ion": "ion.jsonl"}, am.spans(), preset="doccano")   # also entities and relations
 am.read("ner.jsonl", am.spans(), preset="prodigy")                # rejected answers dropped
 am.read({"ana": "a.xml", "ion": "b.xml"}, am.tasd(), preset="semeval2016")   # also semeval2014
-am.read({"ana": "ana.conll", "ion": "ion.conll"}, am.spans())    # BIO/IOB1/BIOES/BILOU
+am.read({"ana": "ana.conll", "ion": "ion.conll"}, am.spans())    # BIO/IOB1/BIOES/BILOU, typed or not ("B", "I")
 am.read({"ana": "brat/ana", "ion": "brat/ion"}, am.relations())  # entities and relations
 ```
 
@@ -167,9 +168,10 @@ treats empty annotations as "not done". If something is not where you said, the 
 ag.audit("audit.html", reference="lead", block_size=20, threshold=0.6)
 ```
 
-writes one self-contained HTML page (no network, light and dark mode) that opens with findings in plain
-language, then the pairwise heatmap, F1 per field, the label confusion matrix, agreement with the reference
-over time, and the disagreements to adjudicate. Every chart has a table next to it and a tooltip on each mark.
+writes one self-contained HTML page (no network; white by default, `theme="dark"` for a dark page) that opens
+with findings in plain language, then the pairwise heatmap, F1 per field, the label confusion matrix, agreement
+with the reference over time, and the disagreements to adjudicate. Every chart has a table next to it, a tooltip
+on each mark, and buttons that download it as a PNG or SVG image.
 
 <p align="center"><img src="docs/img/audit.png" width="720" alt="The top of an audit page: headline numbers and findings"></p>
 
@@ -288,7 +290,7 @@ am.Agreement(data, events).report()
 | Every metric | `.pair(a, b)`, `.pairs()`, `.report()` (`str`, `.to_dict()`, `.to_frame()`) |
 | Reference annotator | `.against(reference, block_size=, threshold=)` |
 | Disagreement | `.disagreements(a, b)`, `.confusion(a, b, matched=)` |
-| Reports and figures | `.audit(path, reference=, block_size=, threshold=, colors=, ramp=)`; `.figures(outdir, format="pdf", colors=, ramp=)`; `agreemint.plot`: `pairwise`, `confusion`, `elements`, `blocks` |
+| Reports and figures | `.audit(path, reference=, block_size=, threshold=, colors=, ramp=, theme="light")`; `.figures(outdir, format="pdf", colors=, ramp=)`; `agreemint.plot`: `pairwise`, `confusion`, `elements`, `blocks` |
 | Colours | `am.set_colors(colors=, ramp=)`, `am.reset_colors()`; `agreemint.colors.to_hex` |
 | Schemes | `labels`, `multilabel`, `spans`, `relations`, `tuples`, `acsa`, `acd`, `atsa`, `ate`, `ote`, `aope`, `aste`, `tasd`, `asqp`/`acos`, `dimasr`, `dimaste`, `dimasqp`; `Scheme(...)`, `.with_(...)` |
 | Coefficients on plain labels | `cohen_kappa`, `scott_pi`, `bennett_s`, `gwet_ac1`, `fleiss_kappa`, `krippendorff_alpha`, `observed_agreement`, `f1`, `macro_f1` |
@@ -314,7 +316,7 @@ sphinx-build -b html docs docs/_build/html
 * **Headline.** Kappa is the headline where it has true negatives: one label per item, or a closed set of
   units (`acsa(categories)`, `acd(categories)`, `multilabel(labels)`). On open sets the headline is exact tuple
   F1, the pairwise F1 that annotation papers report for NER and ABSA, which equals detection F1 times label
-  agreement on matched units; for presence tasks it is detection F1.
+  agreement on matched units when each unit has one label; for presence tasks it is detection F1.
 * **Kappa on open span tasks** runs over the units either annotator marked, with "not marked" as a label, as
   is common in the literature, and is still reported (with an interval, `cohen_kappa_ci`). It never contains
   "both said none", so every missed unit lowers it, and it can fall below 0 even when every label agrees; read
@@ -358,8 +360,7 @@ evaluation script.
 ## Contributing
 
 Bug reports, questions and pull requests are welcome: see [CONTRIBUTING.md](https://github.com/DS4AI-UPB/agreemint/blob/main/CONTRIBUTING.md) and the
-[code of conduct](https://github.com/DS4AI-UPB/agreemint/blob/main/CODE_OF_CONDUCT.md). Changes between versions are listed in
-[CHANGELOG.md](https://github.com/DS4AI-UPB/agreemint/blob/main/CHANGELOG.md).
+[code of conduct](https://github.com/DS4AI-UPB/agreemint/blob/main/CODE_OF_CONDUCT.md).
 
 ## Citation
 

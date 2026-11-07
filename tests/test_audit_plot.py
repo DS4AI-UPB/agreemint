@@ -1,4 +1,5 @@
 import random
+import re
 
 import pytest
 
@@ -89,7 +90,7 @@ def test_audit_html(tmp_path):
                     "Against the reference", "Disagreements to adjudicate", "How these numbers were computed"):
         assert section in html, section
     assert "Pilot &lt;round&gt;" in html                 # titles are escaped
-    assert "<title>" in html and "prefers-color-scheme:dark" in html
+    assert "<title>" in html and "data-theme='light'" in html and "prefers-color-scheme" not in html
 
 
 def test_audit_single_label_two_annotators():
@@ -97,6 +98,25 @@ def test_audit_single_label_two_annotators():
                        "B": {i: "x" if i % 4 else "y" for i in range(12)}})
     html = ag.audit()
     assert "Label confusion" in html and "Where annotators agree" not in html
+
+
+def test_audit_page_is_light_unless_dark_is_asked_for():
+    ag = am.Agreement(_boundary_data(), am.atsa(), bootstrap=0)
+    light, dark = ag.audit(), ag.audit(theme="dark")
+    assert "data-theme='light'" in light and "--surface:#ffffff" in light
+    assert "data-theme='dark'" in dark and "prefers-color-scheme" not in light + dark
+    with pytest.raises(ValueError, match="theme"):
+        ag.audit(theme="blue")
+
+
+def test_audit_charts_have_download_buttons():
+    data = _boundary_data()
+    data["C"] = data["A"]
+    html = am.Agreement(data, am.atsa(), bootstrap=0).audit(reference="A", block_size=10, threshold=0.6)
+    charts = html.count('<svg class="chart"')
+    assert charts >= 4 and html.count("data-format='png'") == html.count("data-format='svg'") == charts
+    assert set(re.findall(r"data-name='([^']+)'", html)) == {"pairwise_score", "elements", "confusion", "blocks_A"}
+    assert "toBlob" in html and not re.search(r"(src|href)=[\"']https?:", html)    # no external resources
 
 
 def test_plots():

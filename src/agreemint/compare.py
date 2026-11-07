@@ -14,6 +14,7 @@ import numpy as np
 from . import coefficients as co
 from .bootstrap import DEFAULT_CONFIDENCE, f1_samples, interval, kappa_samples
 from .schemes import ItemUnits, Scheme
+from .units import FORWARD, REVERSE
 from .utils import NAN, max_matching, mean_or_nan, sorted_keys, sorted_values
 
 __all__ = ["compare", "score_samples", "item_data", "MISSING", "NOT_MARKED", "DEFAULT_SEED", "label_of", "as_coded"]
@@ -136,15 +137,44 @@ class _PairTally:
 
     def _overlapping(self, x, y) -> bool:
         (u, label_u), (v, label_v) = x, y
+        if self.scheme.symmetric:
+            return self._overlapping_relations(u, label_u, v, label_v)
         if label_u != label_v or any(u.identity[k] != v.identity[k] for k in self.fixed_positions):
             return False
-        for f, p, q in zip(self.span_fields, u.spans, v.spans):
+        return self._spans_overlap(u.spans, v.spans)
+
+    def _spans_overlap(self, spans_u, spans_v) -> bool:
+        for f, p, q in zip(self.span_fields, spans_u, spans_v):
             if (p is None) != (q is None):
                 return False
             if p is not None and not p.overlaps(q, self.span_modes.get(f, "text"), self.scheme.case_sensitive,
                                                 self.min_overlap):
                 return False
         return True
+
+    # Relations are compared with their arguments in the order the annotators wrote them: the stored order follows
+    # the keys, which differ when the boundaries do.
+    def _overlapping_relations(self, u, label_u, v, label_v) -> bool:
+        relation_u, spans_u, directed_u = _as_written(u, label_u)
+        relation_v, spans_v, directed_v = _as_written(v, label_v)
+        if relation_u != relation_v:
+            return False
+        if directed_u and directed_v:
+            return self._spans_overlap(spans_u, spans_v)
+        # Without a direction, either order matches.
+        return self._spans_overlap(spans_u, spans_v) or self._spans_overlap(spans_u, spans_v[::-1])
+
+
+def _as_written(unit, label) -> tuple:
+    """
+    ``(relation, spans, directed)`` of a relation unit: the label without its direction suffix, the argument spans
+    in the order the annotator wrote them, and whether the label has a direction.
+    """
+    if isinstance(label, str) and label.endswith(f":{REVERSE}"):
+        return label[:-len(REVERSE) - 1], unit.spans[::-1], True
+    if isinstance(label, str) and label.endswith(f":{FORWARD}"):
+        return label[:-len(FORWARD) - 1], unit.spans, True
+    return label, unit.spans, False
 
 
 def _scale_with(scheme: Scheme, a: list, b: list) -> list | None:
@@ -157,21 +187,34 @@ def _scale_with(scheme: Scheme, a: list, b: list) -> list | None:
     return list(scheme.scale) + sorted_values((set(a) | set(b)) - set(scheme.scale))
 
 
+def _on_scale(a: list, b: list, order) -> tuple[list, list]:
+    """The label pairs whose labels are both on the ordered scale (all pairs without an order)."""
+    if order is None:
+        return a, b
+    on_scale = set(order)
+    pairs = [(x, y) for x, y in zip(a, b) if x in on_scale and y in on_scale]
+    return [x for x, _ in pairs], [y for _, y in pairs]
+
+
 def _kappa_metrics(t: _PairTally, degenerate: str, kappa: float) -> dict:
     scheme, ka, kb = t.scheme, t.kappa_a, t.kappa_b
+    # Weighted kappa and ordinal alpha need every label on the scale; an item with a label off it is left out.
+    ordinal = scheme.single and scheme.level == "ordinal"
+    order = list(scheme.order) if scheme.order else None
+    oa, ob = _on_scale(ka, kb, order) if ordinal else (ka, kb)
     res = {
         "cohen_kappa": kappa,
         "scott_pi": _or_nan(lambda: co.scott_pi(ka, kb, degenerate=degenerate), ka),
         "gwet_ac1": _or_nan(lambda: co.gwet_ac1(ka, kb, labels=_scale_with(scheme, ka, kb), degenerate=degenerate),
                             ka),
         "krippendorff_alpha": _or_nan(lambda: co.krippendorff_alpha(
-            [as_coded(u) for u in zip(ka, kb)], level=scheme.level if scheme.single else "nominal",
-            order=scheme.order, degenerate=degenerate), ka),
+            [as_coded(u) for u in zip(oa, ob)], level=scheme.level if scheme.single else "nominal",
+            order=scheme.order, degenerate=degenerate), oa),
     }
-    if scheme.single and scheme.level == "ordinal":
-        order = list(scheme.order) if scheme.order else None
+    if ordinal:
         for w in ("linear", "quadratic"):
-            res[f"weighted_kappa_{w}"] = co.cohen_kappa(ka, kb, labels=order, weights=w, degenerate=degenerate)
+            res[f"weighted_kappa_{w}"] = _or_nan(
+                lambda w=w: co.cohen_kappa(oa, ob, labels=order, weights=w, degenerate=degenerate), oa)
     return res
 
 

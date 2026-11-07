@@ -58,6 +58,28 @@ def test_label_outside_the_scale_is_left_out_of_ordered_measures():
     assert not math.isnan(m.label_weighted_kappa_linear_matched)   # "neutral|positive" on z is skipped
 
 
+def test_numeric_scale_takes_labels_written_as_text():
+    s = am.aste(polarities=[1, 2, 3, 4, 5])
+    a = [("pizza", "great", "5"), ("staff", "rude", "1")]                  # as read from a CSV file
+    b = [("pizza", "great", "4"), ("staff", "rude", "2")]
+    m = am.Agreement({"A": {"s": a}, "B": {"s": b}}, s, bootstrap=0).pair("A", "B")
+    assert m.label_weighted_kappa_quadratic_matched == pytest.approx(
+        am.cohen_kappa([5, 1], [4, 2], labels=[1, 2, 3, 4, 5], weights="quadratic"))
+    assert m.label_alpha_matched == pytest.approx(
+        am.krippendorff_alpha([(5, 4), (1, 2)], level="ordinal", order=[1, 2, 3, 4, 5]))
+
+
+def test_ordinal_alpha_leaves_out_units_with_two_labels():
+    s = am.aste(polarities=["negative", "neutral", "positive"])
+    pizza = (("pizza", 4, 9), ("great", 14, 19))
+    a = {"s1": [(*pizza, "positive")], "s2": [(*pizza, "negative")], "s3": [(*pizza, "positive"), (*pizza, "neutral")]}
+    b = {"s1": [(*pizza, "neutral")], "s2": [(*pizza, "negative")], "s3": [(*pizza, "positive")]}
+    ag = am.Agreement({"A": a, "B": b}, s, bootstrap=0)
+    expected = am.krippendorff_alpha([("positive", "neutral"), ("negative", "negative")], level="ordinal",
+                                     order=s.order)                     # s3: "neutral|positive" is not on the scale
+    assert ag.alpha(level="ordinal") == pytest.approx(expected)
+
+
 # ------------------------------------------------------------------------------------- DimABSA ratings
 def test_rating_is_read_from_many_shapes():
     s = am.dimaste()

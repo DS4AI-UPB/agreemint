@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import warnings
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -15,11 +16,13 @@ COMPACT_EMPTY = ("nan", "none", "[]")
 SPAN_PATTERN = re.compile(r"[\s:]*(.*?)\s*\[\s*(-?\d+)\s*,\s*(-?\d+)\s*\]")
 CLAUSE_PATTERN = re.compile(r"\{(.*)\}\s*$", re.S)
 SENTENCE_ID = re.compile(r"#\s*(?:sent_id|id|doc_id)\s*[=:]\s*(.+)")
-TAG = re.compile(r"^(?:O|[BIESLU]-.+)$", re.I)
+TAG = re.compile(r"^(?:O|[BIESLU](?:-.+)?)$", re.I)
 DEFAULT_CONLL_COLUMNS = (0, -1)
 SINGLE_TOKEN = ("S", "U")
 LAST_TOKEN = ("E", "L")
 BEGIN = ("B",) + SINGLE_TOKEN
+# Prefixes of the untyped tags ("B", "I", ...) that start or continue a span.
+SPAN_PREFIXES = ("B", "I", "M") + SINGLE_TOKEN + LAST_TOKEN
 
 
 class _Sentences:
@@ -65,8 +68,13 @@ def _is_comment(line: str, columns: list[str], tag_column: int, sentences: _Sent
         return True
 
 
-def read_conll(path, tags) -> dict:
-    """Read a CoNLL file with BIO-style tags as ``{sentence id: spans}``."""
+def read_conll(path, tags, scheme=None) -> dict:
+    """
+    Read a CoNLL file with BIO-style tags as ``{sentence id: spans}``.
+
+    Spans are ``(span, type)`` pairs, or bare spans for a scheme with a single span field (``am.ate()``,
+    ``am.spans(typed=False)``), whose units have no type.
+    """
     token_column, tag_column = tags if tags is not None else DEFAULT_CONLL_COLUMNS
     sentences = _Sentences()
     with open(path, encoding="utf-8-sig") as fh:
@@ -82,7 +90,14 @@ def read_conll(path, tags) -> dict:
             elif not line.startswith("-DOCSTART-"):
                 sentences.add(columns[token_column], columns[tag_column])
     sentences.flush()
-    return sentences.out
+    return {key: fit_spans(spans, scheme) for key, spans in sentences.out.items()}
+
+
+def fit_spans(spans: list, scheme) -> list:
+    """``(span, type)`` pairs as a scheme takes them: bare spans when its only field is a span."""
+    if scheme is not None and len(scheme.fields) == 1 and scheme.spans:
+        return [span for span, _ in spans]
+    return spans
 
 
 def _brat_entity(line: str):
@@ -91,7 +106,7 @@ def _brat_entity(line: str):
     pieces = [tuple(map(int, p.split())) for p in offsets.split(";") if p.strip()]
     if not pieces:
         raise errors.bad_brat_line(line)
-    return entity_id, ((text, pieces[0][0], pieces[-1][1]), kind)
+    return entity_id, ((text, pieces[0][0], pieces[-1][1]), kind), len(pieces) > 1
 
 
 def _brat_relation(line: str):
@@ -101,27 +116,41 @@ def _brat_relation(line: str):
     return relation, roles.get("Arg1"), roles.get("Arg2")
 
 
-def _brat_document(path: Path, relations: bool) -> list:
-    entities, links = {}, []
+def _brat_document(path: Path, relations: bool) -> tuple[list, int]:
+    entities, links, discontinuous = {}, [], 0
     for line in path.read_text(encoding="utf-8").splitlines():
         if line.startswith("T"):
-            entity_id, entity = _brat_entity(line)
+            entity_id, entity, split = _brat_entity(line)
             entities[entity_id] = entity
+            discontinuous += split
         elif line.startswith("R"):
             links.append(_brat_relation(line))
     if not relations:
-        return list(entities.values())
+        return list(entities.values()), discontinuous
     return [(entities[h][0], entities[h][1], r, entities[t][0], entities[t][1]) for r, h, t in links
-            if h in entities and t in entities]
+            if h in entities and t in entities], discontinuous
 
 
 def read_brat(directory, scheme) -> dict:
-    """Read a folder of brat ``.ann`` files as ``{document: entities or relations}``."""
+    """
+    Read a folder of brat ``.ann`` files as ``{document: entities or relations}``.
+
+    A discontinuous entity (``T1 Food 4 9;18 23``) is read as one span from its first start to its last end,
+    with a warning, as spans have a single range.
+    """
     relations = scheme is not None and "relation" in scheme.fields
     files = sorted(Path(directory).glob("*.ann"))
     if not files:
         raise errors.no_ann_files(directory)
-    return {f.stem: _brat_document(f, relations) for f in files}
+    out, discontinuous = {}, 0
+    for f in files:
+        units, split = _brat_document(f, relations)
+        out[f.stem] = units if relations else fit_spans(units, scheme)
+        discontinuous += split
+    if discontinuous:
+        warnings.warn(f"{discontinuous} discontinuous brat entit{'y was' if discontinuous == 1 else 'ies were'} read "
+                      f"as one span from the first start to the last end in {directory}", UserWarning, stacklevel=4)
+    return out
 
 
 # Character offset of each token in the text obtained by joining the tokens with single spaces.
@@ -144,11 +173,14 @@ def bio_to_spans(tokens: Sequence[str], tags: Sequence[str], *, char_offsets: bo
     """
     Turn tokens and BIO, IOB1, BIOES or BILOU tags into ``(span, type)`` tuples.
 
+    Tags without a type (``"B"``, ``"I"``, ``"O"``, as in aspect and opinion term extraction) give spans
+    whose type is None.
+
     Parameters
     ----------
     tokens : sequence of str
     tags : sequence of str
-        One tag per token, such as ``"B-PER"``, ``"I-PER"`` or ``"O"``.
+        One tag per token, such as ``"B-PER"``, ``"I-PER"`` or ``"O"``, or ``"B"`` and ``"I"`` without a type.
     char_offsets : bool
         Give spans as ``(text, start, end)`` with character offsets in the text obtained by joining
         the tokens with spaces; otherwise as text only.
@@ -161,6 +193,8 @@ def bio_to_spans(tokens: Sequence[str], tags: Sequence[str], *, char_offsets: bo
     --------
     >>> bio_to_spans(["Maria", "Pop", "works"], ["B-PER", "I-PER", "O"])
     [(('Maria Pop', 0, 9), 'PER')]
+    >>> bio_to_spans(["the", "pizza", "crust"], ["O", "B", "I"])
+    [(('pizza crust', 4, 15), None)]
     """
     if len(tokens) != len(tags):
         raise errors.tokens_tags_mismatch(len(tokens), len(tags))
@@ -177,9 +211,10 @@ def bio_to_spans(tokens: Sequence[str], tags: Sequence[str], *, char_offsets: bo
 
     for k, tag in enumerate(tags):
         prefix, kind = _split_tag(tag)
-        if prefix == "O" or not kind:
+        if prefix == "O" or (not kind and prefix not in SPAN_PREFIXES):
             current = close()
             continue
+        kind = kind or None
         # A new span starts at B (or S/U), at an I without an open span (IOB1), or when the type changes.
         if prefix in BEGIN or current is None or current[2] != kind:
             current = close()

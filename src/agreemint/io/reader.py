@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import glob
 import os
+import warnings
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
@@ -147,6 +148,19 @@ def read(source, scheme=None, *, item=None, annotator=None, units=None, fields=N
     collector = Collector(missing)
     for name, src in _sources(source):
         read_source(src, name, scheme, opts, collector)
-    if not collector.out:
+    if not any(collector.out.values()):
         raise errors.no_annotations()
+    _warn_about(collector)
     return collector.out
+
+
+def _warn_about(collector: Collector) -> None:
+    if collector.merged:
+        warnings.warn(f"{collector.merged} annotation(s) of an item that the same annotator had already annotated "
+                      f"were merged with the first one (for example a task annotated twice); check that this is "
+                      f"intended", UserWarning, stacklevel=3)
+    if collector.mismatches:
+        field, text, start, end, found = collector.mismatches[0]
+        warnings.warn(f"{len(collector.mismatches)} span(s) have text that differs from the item text at their "
+                      f"offsets, e.g. {field} {text!r} at [{start}, {end}] where the text reads {found!r}; spans are "
+                      f"compared by offsets, so check the offsets", UserWarning, stacklevel=3)

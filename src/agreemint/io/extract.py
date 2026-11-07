@@ -31,6 +31,10 @@ def _fold(key):
     return key.lower() if isinstance(key, str) else key
 
 
+def _squashed(text) -> str:
+    return " ".join(str(text).split()).lower()
+
+
 class _Recoder:
     def __init__(self, recode: Mapping | None):
         self.rules = {f: (r if callable(r) else {_fold(k): v for k, v in r.items()})
@@ -54,13 +58,14 @@ class Extractor:
     pick up ``<field>_start``/``<field>_end`` style offsets. With neither, elements are returned as
     they are (positional tuple, dict or value), recoded field by field when ``recode`` is given.
     Span text missing from the file is cut out of the item text at ``text_path`` when offsets
-    allow it.
+    allow it; span text that differs from the item text at its offsets is recorded in ``mismatches``.
     """
 
     def __init__(self, scheme, fields, recode, text_path, *, raw: bool = False):
         self.scheme = scheme
         self.recode = _Recoder(recode)
         self.text_path = text_path
+        self.mismatches: list = []
         self.auto = not raw and fields is None and scheme is not None
         if self.auto:
             fields = {f: f for f in scheme.fields}
@@ -94,7 +99,7 @@ class Extractor:
         if triple is not None:
             return self._explicit_span(field, triple, unit, record)
         if self.auto and field in self.scheme.spans:
-            return self._auto_span(unit, field)
+            return self._auto_span(unit, field, record)
         return clean(get(unit, spec))
 
     def _explicit_span(self, field, triple, unit, record):
@@ -102,9 +107,17 @@ class Extractor:
         text = clean(get(unit, text_path)) if text_path is not None else None
         start = to_offset(get(unit, start_path), field) if start_path is not None else None
         end = to_offset(get(unit, end_path), field) if end_path is not None else None
-        if text is None and start is not None and record is not None:
-            text = self._text_from_record(record, start, end)
+        if start is not None and record is not None:
+            found = self._text_from_record(record, start, end)
+            if text is None:
+                text = found
+            else:
+                self._compare_text(field, text, start, end, found)
         return _span_value(text, start, end)
+
+    def _compare_text(self, field, text, start, end, found):
+        if found is not None and _squashed(found) != _squashed(text):
+            self.mismatches.append((field, text, start, end, found))
 
     def _text_from_record(self, record, start, end):
         if self.text_path is None:
@@ -118,11 +131,13 @@ class Extractor:
     def _first_offset(unit, field, suffixes):
         return next((get(unit, f"{field}{s}") for s in suffixes if has(unit, f"{field}{s}")), None)
 
-    def _auto_span(self, unit, field):
+    def _auto_span(self, unit, field, record):
         text = clean(get(unit, field))
         start = to_offset(self._first_offset(unit, field, START_SUFFIXES), field)
         end = to_offset(self._first_offset(unit, field, END_SUFFIXES), field)
         if start is None or end is None:
             return text
+        if text is not None and record is not None:
+            self._compare_text(field, text, start, end, self._text_from_record(record, start, end))
         return {"text": text, "start": start, "end": end}
 

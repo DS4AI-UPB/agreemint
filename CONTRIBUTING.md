@@ -40,7 +40,7 @@ extra installs scikit-learn, statsmodels and krippendorff, which the coefficient
 - Follow the style of the surrounding code: lines of at most 120 characters, NumPy-style docstrings with an
   example where it helps, and error messages defined in `src/agreemint/errors.py` that say what went wrong and
   how to fix it.
-- Update the README and [CHANGELOG.md](CHANGELOG.md) when users will see the change.
+- Update the README when users will see the change.
 - The tests run on GitHub Actions on Linux and Windows for Python 3.11 to 3.14, and must pass before a pull
   request is merged.
 

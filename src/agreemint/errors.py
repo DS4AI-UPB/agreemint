@@ -270,6 +270,15 @@ def duplicate_item(annotator, item) -> AnnotationError:
     return AnnotationError(f"annotator {annotator!r} has item {item!r} twice")
 
 
+def reserved_annotator_name(a, b) -> OptionError:
+    """
+    OptionError: "annotator names <a> and <b> clash with the keys of disagreements() ('item', 'only_<name>',
+    'label_differs'); rename the annotator".
+    """
+    return OptionError(f"annotator names {a!r} and {b!r} clash with the keys of disagreements() ('item', "
+                       f"'only_<name>', 'label_differs'); rename the annotator")
+
+
 def unknown_annotator(name) -> UnknownAnnotatorError:
     """UnknownAnnotatorError: "unknown annotator: <name>"."""
     return UnknownAnnotatorError(f"unknown annotator: {name!r}")
@@ -325,6 +334,11 @@ def short_ramp() -> ColorError:
 def offset_not_number(field, value) -> ReadError:
     """ReadError: "<field>: offset <value> is not a number"."""
     return ReadError(f"{field}: offset {value!r} is not a number")
+
+
+def offset_not_whole(field, value) -> ReadError:
+    """ReadError: "<field>: offset <value> is not a whole number of characters"."""
+    return ReadError(f"{field}: offset {value!r} is not a whole number of characters")
 
 
 def invalid_xml(path, error) -> ReadError:

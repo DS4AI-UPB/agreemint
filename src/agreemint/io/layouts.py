@@ -10,7 +10,7 @@ from ..utils import first_present
 from .cells import CellReader
 from .collect import Collector, cell_annotation, units_annotation
 from .extract import Extractor
-from .formats import bio_to_spans, read_brat, read_conll
+from .formats import bio_to_spans, fit_spans, read_brat, read_conll
 from .paths import describe_keys, get, get_list, guess, has, lists_units
 from .records import format_of, frame_records, read_records
 from .values import clean
@@ -130,7 +130,7 @@ class _RecordsReader:
         tokens, labels = get(record, tags[0]), get(record, tags[1])
         if tokens is None or labels is None:
             raise errors.tags_not_found(tags, self.location)
-        self.collector.add(self._who(record), item, bio_to_spans(tokens, labels))
+        self.collector.add(self._who(record), item, fit_spans(bio_to_spans(tokens, labels), self.scheme))
 
     def _read_grouped(self, record, item) -> None:
         for block in get_list(record, self.opts["group"], lambda v: None) or []:
@@ -139,7 +139,8 @@ class _RecordsReader:
 
     def _read_nested(self, holder, item, record) -> None:
         path = self.opts["units"]
-        if path is not None and not lists_units(holder, path):
+        # A record without a list of units is an item the annotator has not done.
+        if path is not None and (not lists_units(holder, path) or (callable(path) and path(holder) is None)):
             self.collector.bucket(self._who(holder))
             return
         units = get_list(holder, path, self.cell) if path is not None else [holder]
@@ -174,10 +175,12 @@ def read_source(src, name, scheme, opts: dict, collector: Collector) -> None:
             collector.add_all(name or file_name, read_brat(src, scheme))
             return
         if fmt == "conll":
-            collector.add_all(name or file_name, read_conll(src, opts["tags"]))
+            collector.add_all(name or file_name, read_conll(src, opts["tags"], scheme))
             return
     records = _records(src, opts)
     if opts["where"] is not None:
         records = [r for r in records if opts["where"](r)]
     if records:
-        _RecordsReader(records, src, name, file_name, scheme, opts, collector).read()
+        reader = _RecordsReader(records, src, name, file_name, scheme, opts, collector)
+        reader.read()
+        collector.mismatches.extend(reader.extract.mismatches)

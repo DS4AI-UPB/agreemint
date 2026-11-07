@@ -1,4 +1,4 @@
-"""Style sheet of the audit page, for light and dark mode (internal)."""
+"""Style sheet of the audit page, with a light and a dark theme (internal)."""
 from __future__ import annotations
 
 from ..colors import palette
@@ -6,14 +6,10 @@ from ..colors import palette
 __all__ = ["CSS", "color_overrides"]
 
 CSS = """
-:root{--surface:#fcfcfb;--panel:#ffffff;--ink:#0b0b0b;--ink-2:#52514e;--ink-3:#8a8984;--line:#e6e5e1;
+:root{--surface:#ffffff;--panel:#ffffff;--ink:#0b0b0b;--ink-2:#52514e;--ink-3:#8a8984;--line:#e6e5e1;
 --warn-bg:#fff6e0;--warn-line:#eda100;--info-bg:#e6f9f0;--info-line:#0e9f75;--empty:#f0efec;
 --s1:#0e9f75;--s2:#8861d0;--s3:#eb6834;--s4:#2a78d6;--s5:#e34948;--s6:#2b519c;--s7:#eda100;--s8:#e87ba4;
 --good:#0ca30c;--critical:#d03b3b;color-scheme:light}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--surface:#1a1a19;--panel:#222220;--ink:#f0efec;
---ink-2:#c3c2b7;--ink-3:#8f8e88;--line:#383835;--warn-bg:#3a2f12;--warn-line:#c98500;--info-bg:#183026;
---info-line:#12ad80;--empty:#2b2b29;--s1:#12ad80;--s2:#9d7fde;--s3:#d95926;--s4:#3987e5;--s5:#e66767;--s6:#466fbd;
---s7:#c98500;--s8:#d55181;color-scheme:dark}}
 :root[data-theme="dark"]{--surface:#1a1a19;--panel:#222220;--ink:#f0efec;--ink-2:#c3c2b7;--ink-3:#8f8e88;--line:#383835;
 --warn-bg:#3a2f12;--warn-line:#c98500;--info-bg:#183026;--info-line:#12ad80;--empty:#2b2b29;--s1:#12ad80;--s2:#9d7fde;
 --s3:#d95926;--s4:#3987e5;--s5:#e66767;--s6:#466fbd;--s7:#c98500;--s8:#d55181;color-scheme:dark}
@@ -47,6 +43,12 @@ td.num{text-align:right}.pass{color:var(--good);font-weight:600}.fail{color:var(
 details{margin:10px 0}summary{cursor:pointer;color:var(--ink-2);font-size:13.5px}
 code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
 footer{margin-top:48px;color:var(--ink-3);font-size:12.5px}
+.fig{margin:8px 0 14px;width:fit-content;max-width:100%}.fig .chart{margin:0}
+.dl{display:flex;gap:6px;justify-content:flex-end;margin:0 0 4px}
+.dl button{font:12px/1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink-2);background:var(--panel);
+border:1px solid var(--line);border-radius:6px;padding:5px 9px;cursor:pointer}
+.dl button:hover{color:var(--ink);border-color:var(--ink-3)}
+@media print{.dl{display:none}}
 """
 
 SERIES = 8
@@ -57,5 +59,4 @@ def color_overrides(colors) -> str:
     if colors is None:
         return ""
     declarations = ";".join(f"--s{k + 1}:{c}" for k, c in enumerate(palette(colors)[:SERIES]))
-    return (f':root,:root[data-theme="dark"]{{{declarations}}}'
-            f'@media (prefers-color-scheme:dark){{:root:not([data-theme="light"]){{{declarations}}}}}')
+    return f':root,:root[data-theme="dark"]{{{declarations}}}'

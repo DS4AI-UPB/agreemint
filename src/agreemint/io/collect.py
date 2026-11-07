@@ -17,6 +17,8 @@ class Collector:
     def __init__(self, missing: str):
         self.missing = missing
         self.out: dict = {}
+        self.merged = 0
+        self.mismatches: list = []
 
     def bucket(self, annotator) -> dict:
         """The ``{item: annotation}`` dict of one annotator."""
@@ -34,6 +36,7 @@ class Collector:
         if item in bucket and bucket[item] != annotation:
             if isinstance(bucket[item], list) and isinstance(annotation, list):
                 bucket[item].extend(annotation)
+                self.merged += 1
                 return
             raise errors.item_labelled_twice(annotator, item, bucket[item], annotation)
         bucket[item] = annotation

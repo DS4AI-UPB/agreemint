@@ -35,14 +35,17 @@ def clean(v):
 
 
 def to_offset(v, field: str) -> int | None:
-    """A character offset as int, or None; raise `ReadError` for values that are not numbers."""
+    """A character offset as int (``4.0`` is 4), or None; raise `ReadError` for values that are not whole numbers."""
     v = clean(v)
     if v is None:
         return None
     try:
-        return int(float(v))
+        number = float(v)
     except (TypeError, ValueError):
         raise errors.offset_not_number(field, v) from None
+    if not number.is_integer():
+        raise errors.offset_not_whole(field, v)
+    return int(number)
 
 
 def is_empty_unit(u) -> bool:

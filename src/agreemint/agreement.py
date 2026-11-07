@@ -99,6 +99,8 @@ class Agreement:
             for annotator, items in self._rows.items()}
         self._warn_merged_mentions()
         self._warn_outside_universe()
+        self._warn_off_scale()
+        self._warn_no_shared_items()
 
     def _warn_outside_universe(self) -> None:
         universe = self.scheme.universe
@@ -112,6 +114,28 @@ class Agreement:
             warnings.warn(f"{len(outside)} unit(s) are not in the scheme's universe ({shown}{more}); they are "
                           f"compared like the others, but check them for typos or a missing entry in the "
                           f"universe.", UserWarning, stacklevel=3)
+
+    def _warn_off_scale(self) -> None:
+        order = self.scheme.order
+        if order is None or self.scheme.label is None:
+            return
+        on_scale = set(order)
+        label = self.scheme.label
+        off = {r.get(label) for items in self._rows.values() for rows in items.values() for r in rows
+               if r.get(label) is not None and r.get(label) not in on_scale}
+        if off:
+            shown = ", ".join(sorted(map(repr, off))[:5]) + (", ..." if len(off) > 5 else "")
+            warnings.warn(f"{len(off)} label(s) are not on the ordered scale ({shown}); units with them are left out "
+                          f"of weighted kappa and ordinal alpha. Check them for typos or add them to `order`.",
+                          UserWarning, stacklevel=3)
+
+    def _warn_no_shared_items(self) -> None:
+        names = list(self._units)
+        if len(names) < 2 or any(self._pair_items(a, b) for a, b in combinations(names, 2)):
+            return
+        examples = ", ".join(f"{name}: {next(iter(self._units[name]))!r}" for name in names[:3] if self._units[name])
+        warnings.warn(f"no two annotators share an item, so no agreement can be computed; item ids must be equal "
+                      f"across annotators (first items: {examples})", UserWarning, stacklevel=3)
 
     def _warn_merged_mentions(self) -> None:
         if "text" not in self.span_modes.values():
@@ -482,9 +506,14 @@ class Agreement:
     def _alpha_of(self, values: list[list], level: str) -> float:
         if not values:
             return NAN
+        order = self.scheme.order
         if level != "nominal":
             # "Not marked" is a category only on the nominal scale; elsewhere it is a missing value.
             values = [[v for v in u if v is not MISSING] for u in values]
+            if level == "ordinal" and order is not None:
+                # Ordinal alpha needs every label on the scale; a label off it (such as "a|b") is a missing value.
+                on_scale = set(order)
+                values = [[v for v in u if v in on_scale] for u in values]
         else:
             values = [as_coded(u) for u in values]
         return co.krippendorff_alpha(values, level=level, order=self.scheme.order, degenerate=self.degenerate)
@@ -782,6 +811,8 @@ class Agreement:
             one of them marked (``only_<a>``, ``only_<b>``) and the units labeled differently
             (``label_differs``).
         """
+        if len({"item", "label_differs", a, b, f"only_{a}", f"only_{b}"}) < 6:
+            raise errors.reserved_annotator_name(a, b)
         out = []
         for item in self._pair_items(a, b):
             ua, ub = self._units[a][item].units, self._units[b][item].units
@@ -871,13 +902,14 @@ class Agreement:
         return dataset
 
     def audit(self, path=None, *, reference=None, block_size: int | None = None, threshold: float | None = None,
-              title: str | None = None, colors=None, ramp=None) -> str | Path:
+              title: str | None = None, colors=None, ramp=None, theme: str = "light") -> str | Path:
         """
         Write a self-contained HTML audit page.
 
         The page shows the headline numbers, findings in words, the pairwise heatmap, F1 per field, the
         label confusion matrix, agreement with a reference over blocks of items and the disagreements to
-        adjudicate. It needs no network access and follows the reader's light or dark mode.
+        adjudicate. It needs no network access, and every chart has buttons that download it as a PNG or
+        SVG image.
 
         Parameters
         ----------
@@ -891,6 +923,8 @@ class Agreement:
             Series colors (see `agreemint.set_colors`).
         ramp : list of str, optional
             Sequential colors of the heatmaps.
+        theme : {"light", "dark"}
+            Colors of the page: light, with a white background (the default), or dark.
 
         Returns
         -------
@@ -899,7 +933,7 @@ class Agreement:
         """
         from .audit import audit_html
         html = audit_html(self, reference=reference, block_size=block_size, threshold=threshold, title=title,
-                          colors=colors, ramp=ramp)
+                          colors=colors, ramp=ramp, theme=theme)
         if path is None:
             return html
         path = Path(path)

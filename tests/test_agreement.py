@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 import agreemint as am
+from agreemint.metrics import format_value
 
 DATA = Path(__file__).parent / "data"
 
@@ -93,6 +94,11 @@ def test_only_shared_items_are_compared_and_none_means_not_done():
     assert ag.items == [1, 2, 3, 4]
 
 
+def test_no_shared_items_warns():
+    with pytest.warns(UserWarning, match="no two annotators share an item"):
+        am.Agreement({"A": {"s1": "pos"}, "B": {"S1 ": "pos"}}, bootstrap=0)    # ids written differently
+
+
 def test_empty_everywhere_is_degenerate():
     data = {"A": {0: [], 1: []}, "B": {0: [], 1: []}}
     assert math.isnan(am.Agreement(data, am.ate(), bootstrap=0).score())
@@ -136,6 +142,16 @@ def test_ordinal_labels():
     assert labels == order
 
 
+def test_ordinal_labels_off_the_scale():
+    order = ["bad", "ok", "good"]
+    a, b = ["bad", "ok", "good", "okay"], ["bad", "ok", "good", "good"]
+    with pytest.warns(UserWarning, match="not on the ordered scale"):
+        ag = am.Agreement({"A": dict(enumerate(a)), "B": dict(enumerate(b))}, am.labels(order=order), bootstrap=0)
+    m = ag.pair("A", "B")
+    assert m.cohen_kappa == pytest.approx(am.cohen_kappa(a, b))        # nominal measures keep the item
+    assert m.weighted_kappa_quadratic == 1.0 and ag.alpha() == 1.0      # ordered ones leave it out
+
+
 def test_relations_end_to_end():
     a = [{"head": "coffee", "head_category": "drink", "relation": "content-container", "tail": "cup",
           "tail_category": "container"}]
@@ -145,6 +161,16 @@ def test_relations_end_to_end():
     assert m.label_agreement_matched == 0.0
     assert m.label_agreement_ignoring_direction == 1.0
     assert m.head_type_agreement == 1.0 and m.tail_type_agreement == 1.0
+
+
+def test_relation_lenient_f1_when_boundaries_change_the_order_of_the_arguments():
+    a = [("the pizza", "food", "served_by", "service", "org")]          # "the pizza" sorts after "service"
+    b = [("pizza", "food", "served_by", "service", "org")]
+    m = am.Agreement({"A": {"s": a}, "B": {"s": b}}, am.relations(), bootstrap=0).pair("A", "B")
+    assert m.exact_f1 == 0.0 and m.lenient_f1 == 1.0
+    reversed_b = {"A": {"s": a}, "B": {"s": [("service", "org", "served_by", "pizza", "food")]}}
+    assert am.Agreement(reversed_b, am.relations(), bootstrap=0).pair("A", "B").lenient_f1 == 0.0
+    assert am.Agreement(reversed_b, am.relations(directed=False), bootstrap=0).pair("A", "B").lenient_f1 == 1.0
 
 
 def test_span_comparison_mode():
@@ -259,6 +285,14 @@ def test_disagreements_and_confusion():
     assert mat.sum() == 3 and None in labels
 
 
+def test_annotator_names_that_clash_with_disagreement_keys():
+    data = {who: {1: [("pizza", polarity)]} for who, polarity in (("item", "pos"), ("b", "neg"), ("only_b", "pos"))}
+    ag = am.Agreement(data, am.atsa(), bootstrap=0)
+    for a, b in (("item", "b"), ("b", "only_b")):
+        with pytest.raises(ValueError, match="clash"):
+            ag.disagreements(a, b)
+
+
 def test_terminal_friendly_output():
     ag = am.Agreement({"A": {0: A_ASTE, 1: A_ASTE}, "B": {0: B_ASTE, 1: A_ASTE}}, am.aste(), bootstrap=20)
     assert type(ag.alpha()) is float and type(ag.cohen()) is float
@@ -267,6 +301,11 @@ def test_terminal_friendly_output():
     same_unit = am.Agreement({"A": {0: [("Pizza", "positive")]}, "B": {0: [("pizza", "negative")]}}, am.atsa())
     (d,) = same_unit.disagreements("A", "B")                # matched by identity, not by display text
     assert d["only_A"] == d["only_B"] == [] and d["label_differs"] == ["Pizza"]
+
+
+def test_values_that_round_to_zero_print_without_a_sign():
+    assert format_value(-0.0) == format_value(-1e-17) == "0.000"
+    assert format_value(-0.25) == "-0.250" and format_value(float("nan")) == "nan"
 
 
 def test_bootstrap_interval_is_reproducible():
