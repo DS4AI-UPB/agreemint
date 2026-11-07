@@ -84,3 +84,12 @@ def test_overall_alpha_interval_on_real_data(typed):
     m = typed.alpha_interval(bootstrap=200)
     lo, hi = m.krippendorff_alpha_ci
     assert lo <= m.krippendorff_alpha <= hi
+
+
+def test_mean_interval_on_real_data(typed):
+    # The raters of a comment are interchangeable, so the mean over pairs is the quantity of interest.
+    m = typed.mean_interval(bootstrap=200)
+    assert m.score_metric == "exact_f1" and m.n_pairs == 3
+    assert m.score == pytest.approx(typed.score())
+    lo, hi = m.score_ci
+    assert lo < m.score < hi

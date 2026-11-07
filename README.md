@@ -222,7 +222,7 @@ neighbouring colours differ in lightness as well as hue.
 | Relations | `am.relations()` | Unordered pairs; direction and argument types checked separately |
 | More than two annotators | `alpha()`; `fleiss()` | Alpha allows missing items; Fleiss needs items everyone did |
 | Against a gold standard or lead | `against(ref, block_size=, threshold=)` | Pass/fail, intervals, learning and drift |
-| Uncertainty over all annotators | `alpha_interval()`, `fleiss_interval()` | Item bootstrap intervals for alpha and Fleiss' kappa |
+| Uncertainty over all annotators | `mean_interval()`, `alpha_interval()`, `fleiss_interval()` | Item bootstrap intervals for the mean over pairs, alpha and Fleiss' kappa |
 | What to adjudicate | `disagreements(a, b)` | Units only one marked, and labels that differ |
 
 ## Schemes
@@ -284,7 +284,7 @@ am.Agreement(data, events).report()
 | Data | `Agreement(data, scheme)`, `Agreement.read(source, scheme, ...)`, `Agreement.from_long(records, scheme)`; `.annotators`, `.items` |
 | Files | `am.read(source, scheme, item=, annotator=, units=, fields=, group=, annotator_columns=, preset=, ...)`, `am.peek(source)` |
 | One number | `.score`, `.cohen` (`.kappa`), `.weighted_kappa`, `.scott_pi`, `.gwet_ac1`, `.observed`, `.f1(kind=)`, `.macro_f1`, `.label_kappa`, `.element_f1`, `.alpha(level=)`, `.fleiss`, `.rating_alpha(dim=)` |
-| Intervals | `Agreement(..., bootstrap=1000, seed=, confidence=0.95)`; `.alpha_interval()`, `.fleiss_interval()` |
+| Intervals | `Agreement(..., bootstrap=1000, seed=, confidence=0.95)`; `.mean_interval(metric=)`, `.alpha_interval()`, `.fleiss_interval()` |
 | Every metric | `.pair(a, b)`, `.pairs()`, `.report()` (`str`, `.to_dict()`, `.to_frame()`) |
 | Reference annotator | `.against(reference, block_size=, threshold=)` |
 | Disagreement | `.disagreements(a, b)`, `.confusion(a, b, matched=)` |

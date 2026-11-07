@@ -10,8 +10,8 @@ import numpy as np
 
 from . import coefficients as co
 from . import errors
-from .bootstrap import DEFAULT_CONFIDENCE, interval, item_samples
-from .compare import DEFAULT_SEED, MISSING, as_coded, compare, label_of, score_samples
+from .bootstrap import DEFAULT_CONFIDENCE, interval, item_samples, mean_samples
+from .compare import DEFAULT_SEED, MISSING, as_coded, compare, item_data, label_of, score_samples
 from .metrics import Metrics, Report, mean_over_pairs, passes
 from .schemes import ItemUnits, Scheme, resolve_scheme
 from .utils import NAN, check_choice, is_missing, nanmean, sorted_keys, sorted_values
@@ -631,6 +631,71 @@ class Agreement:
             ``fleiss_kappa`` and ``fleiss_kappa_ci`` (plus ``fleiss_kappa_ci_undefined`` if needed).
         """
         return self._overall_interval("fleiss_kappa", self._finished_by_all(), self._fleiss_of, bootstrap)
+
+    def mean_interval(self, metric: str = "score", *, bootstrap: int | None = None) -> Metrics:
+        """
+        The mean of a pairwise measure over all pairs of annotators, with a percentile bootstrap interval.
+
+        Each resample draws the items once and applies the same draw to every pair, so pairs that share
+        items are resampled together and the dependence between them is kept. As for the other intervals,
+        the annotators are fixed. Pairs on which the measure is undefined are left out of the mean, in the
+        estimate and in each resample. The mean is the one `report` gives; when the annotators of an item
+        are interchangeable (crowd workers, for instance), it is the quantity of interest rather than the
+        score of any one pair.
+
+        Parameters
+        ----------
+        metric : {"score", "detection_f1", "exact_f1", "cohen_kappa"}
+            The pairwise measure; ``"score"`` is the headline (see `Scheme.headline`). ``"cohen_kappa"`` is
+            kappa on the union of units, or on the labels for single-label schemes.
+        bootstrap : int, optional
+            Number of item resamples; defaults to the value given to `Agreement`. 0 gives the mean only.
+
+        Returns
+        -------
+        Metrics
+            ``<metric>`` (the mean over pairs), ``<metric>_ci``, ``<metric>_ci_undefined`` if any resample
+            was undefined, ``n_pairs``, and ``score_metric`` when the metric is the headline.
+
+        Examples
+        --------
+        >>> ag = Agreement({"a": {1: "x", 2: "y", 3: "x", 4: "y", 5: "x"},
+        ...                 "b": {1: "x", 2: "y", 3: "y", 4: "y", 5: "x"},
+        ...                 "c": {1: "x", 2: "x", 3: "x", 4: "y", 5: "x"}})
+        >>> m = ag.mean_interval(bootstrap=200)
+        >>> m.score_metric, round(m.score, 3), m.n_pairs
+        ('cohen_kappa', 0.482, 3)
+        >>> m.score_ci[0] <= m.score <= m.score_ci[1]
+        True
+        """
+        check_choice("metric", metric, ("score", "detection_f1", "exact_f1", "cohen_kappa"))
+        key = self.scheme.headline if metric == "score" else metric
+        pairs = [(a, b) for a, b in combinations(self.annotators, 2) if self._pair_items(a, b)]
+        if not pairs:
+            raise errors.too_few_annotators()
+        if key not in self._metrics(*pairs[0]):
+            raise errors.metric_not_applicable(metric, self.scheme.name)
+        metrics = Metrics({metric: self._scalar(metric)})
+        if metric == "score":
+            metrics["score_metric"] = key
+        metrics["n_pairs"] = len(pairs)
+        # Only items finished by at least two annotators enter any pair, so only they are resampled.
+        items = [i for i in self.items if sum(i in self._units[a] for a in self.annotators) >= 2]
+        rounds = self._rounds(bootstrap)
+        if rounds and len(items) >= 2:
+            position = {item: k for k, item in enumerate(items)}
+            parts = []
+            for a, b in pairs:
+                shared = self._pair_items(a, b)
+                kind, per_item = item_data(self._pairs(a, b, shared), self.scheme, key, span_modes=self.span_modes)
+                parts.append((kind, [position[i] for i in shared], per_item))
+            samples = mean_samples(parts, len(items), rounds, self.seed, self.degenerate)
+            metrics[f"{metric}_ci"], undefined = interval(samples, self.confidence)
+            if undefined:
+                metrics[f"{metric}_ci_undefined"] = undefined
+            if self.confidence != DEFAULT_CONFIDENCE:
+                metrics["ci_level"] = self.confidence
+        return metrics
 
     def against(self, reference, *, block_size: int | None = None, threshold: float | None = None,
                 bootstrap: int | None = None) -> dict[Hashable, Metrics]:

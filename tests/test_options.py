@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 import agreemint as am
-from agreemint.bootstrap import interval, item_samples
+from agreemint.bootstrap import _resampled_counts, interval, item_samples
 from agreemint.spans import Span
 
 LABELS = {"ana": {f"d{i}": v for i, v in enumerate("ppnnpnppnppnpnpp")},
@@ -131,3 +131,51 @@ def test_min_overlap_changes_lenient_f1_only():
 def test_min_overlap_must_be_a_proportion(bad):
     with pytest.raises(ValueError, match="min_overlap"):
         am.Agreement(LABELS, min_overlap=bad)
+
+
+# ------------------------------------------------------------------------------------- means over pairs
+SPANS = {"ana": {"s1": [("pizza", "food")], "s2": [("service", "staff"), ("wine", "drink")], "s3": [],
+                 "s4": [("pasta", "food")], "s5": [("view", "place")]},
+         "ion": {"s1": [("pizza", "food")], "s2": [("service", "food")], "s3": [("bread", "food")],
+                 "s5": [("view", "place"), ("music", "place")]},
+         "eva": {"s1": [("the pizza", "food")], "s3": [], "s4": [("pasta", "food")], "s5": [("view", "staff")],
+                 "s6": [("wine", "drink")]}}
+
+
+def test_mean_interval_of_two_annotators_is_the_pair_interval():
+    data = {a: {f"d{i:02d}": v for i, v in enumerate(LABELS[a].values())} for a in ("ana", "ion")}
+    ag = am.Agreement(data)
+    m = ag.mean_interval()
+    assert m.score_metric == "cohen_kappa" and m.n_pairs == 1
+    assert m.score == pytest.approx(ag.pair("ana", "ion").score)
+    assert m.score_ci == ag.pair("ana", "ion").score_ci
+
+
+@pytest.mark.parametrize("metric", ["score", "detection_f1", "cohen_kappa"])
+def test_mean_interval_matches_explicit_resampling_of_items(metric):
+    # Each resample, rebuilt as data with every item repeated as often as it was drawn, gives the same mean.
+    rounds, seed = 30, 7
+    ag = am.Agreement(SPANS, am.spans(), seed=seed)
+    items = ["s1", "s2", "s3", "s4", "s5"]          # s6 was finished by one annotator only
+    expected = []
+    for counts in _resampled_counts(len(items), rounds, np.random.default_rng(seed)):
+        for row in counts.astype(int):
+            data = {a: {f"{item}#{k}": SPANS[a][item] for item, times in zip(items, row) if item in SPANS[a]
+                        for k in range(times)} for a in SPANS}
+            again = am.Agreement(data, am.spans())
+            expected.append(again.score() if metric == "score" else
+                            again.f1() if metric == "detection_f1" else again.cohen())
+    m = ag.mean_interval(metric, bootstrap=rounds)
+    assert m[metric] == pytest.approx(ag.report(bootstrap=0).mean[metric])
+    assert m[f"{metric}_ci"] == pytest.approx(interval(expected)[0])
+
+
+def test_mean_interval_options_and_errors():
+    ag = am.Agreement(SPANS, am.spans())
+    assert "score_ci" not in ag.mean_interval(bootstrap=0)
+    assert ag.mean_interval(bootstrap=0).n_pairs == 3
+    with pytest.raises(am.AgreemintError):
+        am.Agreement(LABELS).mean_interval("detection_f1")
+    with pytest.raises(am.AgreemintError):
+        ag.mean_interval("lenient_f1")
+    assert am.Agreement(SPANS, am.spans(), confidence=0.8).mean_interval().ci_level == 0.8

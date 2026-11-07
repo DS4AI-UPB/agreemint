@@ -16,7 +16,7 @@ from .bootstrap import DEFAULT_CONFIDENCE, f1_samples, interval, kappa_samples
 from .schemes import ItemUnits, Scheme
 from .utils import NAN, max_matching, mean_or_nan, sorted_keys, sorted_values
 
-__all__ = ["compare", "score_samples", "MISSING", "NOT_MARKED", "DEFAULT_SEED", "label_of", "as_coded"]
+__all__ = ["compare", "score_samples", "item_data", "MISSING", "NOT_MARKED", "DEFAULT_SEED", "label_of", "as_coded"]
 
 MISSING = None
 # Category used for 'not marked' where a coefficient needs a value; the NUL character keeps it apart from any
@@ -306,6 +306,36 @@ def score_samples(pairs: Sequence[tuple[ItemUnits, ItemUnits]], scheme: Scheme, 
     for ua, ub in pairs:
         tally.add(ua, ub)
     return _headline_samples(tally, rounds, seed, degenerate)
+
+
+def item_data(pairs: Sequence[tuple[ItemUnits, ItemUnits]], scheme: Scheme, metric: str, *,
+              span_modes: dict | None = None) -> tuple[str, list]:
+    """
+    The per-item data from which the bootstrap recomputes a pairwise statistic.
+
+    Parameters
+    ----------
+    pairs : list of (ItemUnits, ItemUnits)
+        The units of the two annotators on each item both finished.
+    scheme : Scheme
+        The annotation scheme.
+    metric : {"cohen_kappa", "exact_f1", "detection_f1"}
+        The statistic.
+    span_modes : dict, optional
+        ``{field: "offsets" or "text"}`` for the span fields.
+
+    Returns
+    -------
+    tuple
+        ``("kappa", label pairs of each item)`` or ``("f1", (shared, total) counts of each item)``, in
+        the order of ``pairs``.
+    """
+    tally = _PairTally(scheme, span_modes or {})
+    for ua, ub in pairs:
+        tally.add(ua, ub)
+    if metric == "cohen_kappa":
+        return "kappa", tally.kappa_items
+    return "f1", tally.exact_items if metric == "exact_f1" else tally.detection_items
 
 
 def compare(pairs: Sequence[tuple[ItemUnits, ItemUnits]], scheme: Scheme, *, degenerate: str = "nan",
