@@ -1,5 +1,7 @@
-"""Interval options (confidence level, undefined resamples, overall intervals) and the lenient overlap rule."""
+"""Interval options (confidence level, measures, method, undefined resamples, overall intervals, annotators) and the
+lenient overlap rule."""
 import math
+import random
 
 import numpy as np
 import pytest
@@ -11,6 +13,16 @@ from agreemint.spans import Span
 LABELS = {"ana": {f"d{i}": v for i, v in enumerate("ppnnpnppnppnpnpp")},
           "ion": {f"d{i}": v for i, v in enumerate("ppnppnpnnppnpnnp")},
           "eva": {f"d{i}": v for i, v in enumerate("pnnnppppnppnpnpp")}}
+
+
+def _spans(seed: int, n: int = 40) -> dict:
+    """Four annotators who mark three typed spans per item with growing error rates."""
+    rng = random.Random(seed)
+    out = {}
+    for name, error in (("ana", 0.1), ("ion", 0.2), ("eva", 0.3), ("dan", 0.45)):
+        out[name] = {i: [((f"w{k}", 6 * k, 6 * k + 4), rng.choice("xy") if rng.random() < error else "x")
+                         for k in range(3) if rng.random() > error] for i in range(n)}
+    return out
 
 
 # ------------------------------------------------------------------------------------- confidence level
@@ -45,6 +57,66 @@ def test_interval_helper_tails_and_undefined_count():
     assert (lo, hi) == (0.25, 0.75)
     assert undefined == 1
     assert interval([float("nan")])[0][0] != interval([float("nan")])[0][0]     # (nan, nan)
+
+
+# ------------------------------------------------------------------------------------- measures with intervals
+def test_every_measure_gets_an_interval_on_request():
+    data = _spans(1)
+    default = am.Agreement(data, am.spans()).pair("ana", "ion")
+    assert {k for k in default if k.endswith("_ci")} == {"score_ci", "detection_f1_ci", "cohen_kappa_ci"}
+    m = am.Agreement(data, am.spans(), intervals="all").pair("ana", "ion")
+    for key in ("exact_f1", "lenient_f1", "label_agreement_matched", "label_kappa_matched", "observed_agreement",
+                "krippendorff_alpha"):
+        lo, hi = m[f"{key}_ci"]
+        assert lo <= m[key] <= hi, key
+    assert set(m.element_f1_ci) == set(m.element_f1) == {"entity", "type"}
+    with pytest.raises(am.errors.OptionError, match="intervals"):
+        am.Agreement(data, am.spans(), intervals="some")
+
+
+def test_weighted_kappa_interval_for_ordinal_labels():
+    rng = random.Random(4)
+    a = [rng.randint(1, 5) for _ in range(60)]
+    b = [min(5, max(1, x + rng.choice([-1, 0, 0, 1]))) for x in a]
+    m = am.Agreement({"a": dict(enumerate(a)), "b": dict(enumerate(b))}, am.labels(order=[1, 2, 3, 4, 5]),
+                     intervals="all").pair("a", "b")
+    for key in ("weighted_kappa_linear", "weighted_kappa_quadratic", "cohen_kappa"):
+        lo, hi = m[f"{key}_ci"]
+        assert lo <= m[key] <= hi, key
+    assert m.score_ci == m.weighted_kappa_quadratic_ci
+
+
+# ------------------------------------------------------------------------------------- BCa intervals
+def test_bca_interval_agrees_with_scipy():
+    stats = pytest.importorskip("scipy.stats")
+    data = _spans(2, n=60)
+    shared = [len(set(data["ana"][i]) & set(data["ion"][i])) for i in range(60)]
+    total = [len(data["ana"][i]) + len(data["ion"][i]) for i in range(60)]
+    m = am.Agreement(data, am.spans(), bootstrap=4000, ci_method="bca").pair("ana", "ion")
+    reference = stats.bootstrap((np.array(shared, float), np.array(total, float)),
+                                lambda x, y, axis=-1: 2 * x.sum(axis) / y.sum(axis), paired=True, vectorized=True,
+                                n_resamples=4000, method="BCa", random_state=1).confidence_interval
+    assert m.score_ci == pytest.approx((reference.low, reference.high), abs=0.02)
+    assert m.ci_method == "bca" and "95% BCa CI [" in repr(m)
+
+
+def test_bca_falls_back_to_percentile_and_needs_a_known_method():
+    samples, jackknife = [0.1, 0.2, 0.3], [0.2, 0.2, 0.3]
+    assert interval(samples, 0.5, method="bca", estimate=0.9, jackknife=jackknife) == interval(samples, 0.5)
+    with pytest.raises(am.errors.OptionError, match="ci_method"):
+        am.Agreement(LABELS, ci_method="normal")
+
+
+def test_block_change_keeps_a_percentile_interval_and_says_so():
+    rng = random.Random(4)
+    data = {name: {i: rng.choice("xxy") for i in range(60)} for name in "abc"}
+    ag = am.Agreement(data, bootstrap=200, ci_method="bca")
+    m = ag.against("a", block_size=20)["b"]
+    assert m.ci_method == "bca" and m.block_change_ci_method == "percentile"
+    lines = repr(m).splitlines()
+    assert any(line.split()[0] == "score" and "95% BCa CI" in line for line in lines)
+    assert any(line.split()[0] == "block_change" and "95% CI [" in line for line in lines)
+    assert "block_change_ci_method" not in am.Agreement(data, bootstrap=200).against("a", block_size=20)["b"]
 
 
 # ------------------------------------------------------------------------------------- undefined resamples
@@ -91,6 +163,14 @@ def test_alpha_interval_for_structured_scheme():
 def test_item_samples_repeat_items_as_drawn():
     samples = item_samples([[1.0], [3.0]], lambda pooled: float(np.mean(pooled)), rounds=50, seed=1)
     assert set(np.round(samples, 6)) <= {1.0, 2.0, 3.0}
+
+
+def test_bca_overall_intervals():
+    ag = am.Agreement(LABELS, ci_method="bca")
+    m = ag.alpha_interval()
+    lo, hi = m.krippendorff_alpha_ci
+    assert lo <= m.krippendorff_alpha <= hi and m.ci_method == "bca"
+    assert m.krippendorff_alpha_ci != am.Agreement(LABELS).alpha_interval().krippendorff_alpha_ci
 
 
 # ------------------------------------------------------------------------------------- lenient overlap
@@ -177,5 +257,40 @@ def test_mean_interval_options_and_errors():
     with pytest.raises(am.AgreemintError):
         am.Agreement(LABELS).mean_interval("detection_f1")
     with pytest.raises(am.AgreemintError):
-        ag.mean_interval("lenient_f1")
+        ag.mean_interval("weighted_kappa_quadratic")
     assert am.Agreement(SPANS, am.spans(), confidence=0.8).mean_interval().ci_level == 0.8
+
+
+def test_counts_below_their_least_value_are_errors():
+    ag = am.Agreement(SPANS, am.spans(), bootstrap=0)
+    with pytest.raises(am.errors.OptionError, match="bootstrap must be 0 or more, not -1"):
+        am.Agreement(SPANS, am.spans(), bootstrap=-1)
+    with pytest.raises(am.errors.OptionError, match="bootstrap must be 0 or more, not -5"):
+        ag.pair("ana", "ion", bootstrap=-5)
+    with pytest.raises(am.errors.OptionError, match="expected_pairs must be 1 or more"):
+        ag.distance_alpha(expected_pairs=0)
+    with pytest.raises(am.errors.OptionError, match="block_size must be 1 or more"):
+        ag.against("ana", block_size=0)
+    two = {name: SPANS[name] for name in ("ana", "ion")}
+    with pytest.raises(am.errors.OptionError, match="three annotators or more"):
+        am.Agreement(two, am.spans()).mean_interval(annotators="sampled")
+
+
+def test_mean_interval_of_lenient_and_element_f1():
+    ag = am.Agreement(SPANS, am.spans())
+    lenient = ag.mean_interval("lenient_f1")
+    assert lenient.lenient_f1 == pytest.approx(ag.f1(kind="lenient"))
+    lo, hi = lenient.lenient_f1_ci
+    assert lo <= lenient.lenient_f1 <= hi
+    elements = ag.mean_interval("element_f1", bootstrap=200)
+    assert elements.element_f1 == pytest.approx(ag.element_f1())
+    assert set(elements.element_f1_ci) == {"entity", "type"}
+
+
+def test_sampled_annotators_widen_the_mean_interval():
+    ag = am.Agreement(_spans(3), am.spans())
+    fixed, sampled = ag.mean_interval(), ag.mean_interval(annotators="sampled")
+    assert fixed.score == sampled.score and "ci_annotators" not in fixed and sampled.ci_annotators == "sampled"
+    assert sampled.score_ci[1] - sampled.score_ci[0] > fixed.score_ci[1] - fixed.score_ci[0]
+    with pytest.raises(am.errors.OptionError, match="BCa"):
+        am.Agreement(_spans(3), am.spans(), ci_method="bca").mean_interval(annotators="sampled")

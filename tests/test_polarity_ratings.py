@@ -74,10 +74,23 @@ def test_ordinal_alpha_leaves_out_units_with_two_labels():
     pizza = (("pizza", 4, 9), ("great", 14, 19))
     a = {"s1": [(*pizza, "positive")], "s2": [(*pizza, "negative")], "s3": [(*pizza, "positive"), (*pizza, "neutral")]}
     b = {"s1": [(*pizza, "neutral")], "s2": [(*pizza, "negative")], "s3": [(*pizza, "positive")]}
-    ag = am.Agreement({"A": a, "B": b}, s, bootstrap=0)
+    with pytest.warns(UserWarning, match="two or more labels"):
+        ag = am.Agreement({"A": a, "B": b}, s, bootstrap=0)
     expected = am.krippendorff_alpha([("positive", "neutral"), ("negative", "negative")], level="ordinal",
                                      order=s.order)                     # s3: "neutral|positive" is not on the scale
     assert ag.alpha(level="ordinal") == pytest.approx(expected)
+
+
+def test_interval_scale_leaves_out_units_with_two_labels():
+    s = am.tuples(["aspect", "score"], label="score", spans=["aspect"], level="interval")
+    a = {1: [(("pizza", 0, 5), 3), (("pizza", 0, 5), 4)], 2: [(("staff", 0, 5), 2)], 3: [(("view", 0, 4), 5)]}
+    b = {1: [(("pizza", 0, 5), 3)], 2: [(("staff", 0, 5), 2)], 3: [(("view", 0, 4), 4)]}
+    with pytest.warns(UserWarning, match="interval alpha leaves them out"):
+        ag = am.Agreement({"A": a, "B": b}, s, bootstrap=100, intervals="all")
+    m = ag.pair("A", "B")                                               # item 1: "3|4" is not a number
+    assert m.label_alpha_matched == pytest.approx(am.krippendorff_alpha([(2, 2), (5, 4)], level="interval"))
+    assert "label_alpha_matched_ci" in m
+    assert ag.alpha(level="interval") == pytest.approx(am.krippendorff_alpha([(2, 2), (5, 4)], level="interval"))
 
 
 # ------------------------------------------------------------------------------------- DimABSA ratings

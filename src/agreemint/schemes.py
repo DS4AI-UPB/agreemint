@@ -176,7 +176,9 @@ class Scheme:
     def _checked_categories(self) -> tuple:
         if self.label is None:
             raise errors.categories_need_label()
-        return tuple(dict.fromkeys(self._norm(v) for v in self.categories))
+        # Categories are read like the labels: as numbers on a numeric scale.
+        values = (self._norm(v) for v in self.categories)
+        return tuple(dict.fromkeys(_as_number(v) if self._numeric_labels else v for v in values))
 
     def _normalized_universe(self) -> frozenset:
         normalized = set()
@@ -189,6 +191,9 @@ class Scheme:
 
     @property
     def _numeric_labels(self) -> bool:
+        # An ordinal scale without an order is the order of its numbers.
+        if self.level == "ordinal" and self.order is None:
+            return True
         return self.level in ("interval", "ratio") or bool(self.order and all(is_number(v) for v in self.order))
 
     @property
@@ -212,9 +217,13 @@ class Scheme:
         The headline measure.
 
         ``"cohen_kappa"`` where kappa has true negatives: one label per item, or a closed universe of
-        units. Otherwise pairwise F1: ``"exact_f1"`` (exact-tuple F1) when units carry a label, and
-        ``"detection_f1"`` for presence tasks, where the two are equal.
+        units. For one ordinal label per item it is quadratic weighted kappa (``"weighted_kappa_quadratic"``),
+        so that near misses on the scale count as partial agreement. Otherwise pairwise F1: ``"exact_f1"``
+        (exact-tuple F1) when units carry a label, and ``"detection_f1"`` for presence tasks, where the two
+        are equal.
         """
+        if self.single and self.level == "ordinal":
+            return "weighted_kappa_quadratic"
         if self.single or self.closed:
             return "cohen_kappa"
         return "detection_f1" if self.presence else "exact_f1"
@@ -303,6 +312,9 @@ class Scheme:
         """
         out = {f: (to_span(v) if f in self.spans else to_rating(v, self.rating_dims) if f == self.rating
                    else self._norm(v)) for f, v in row.items()}
+        for f, v in out.items():
+            if not isinstance(v, Hashable):
+                raise errors.not_one_value(f, v)
         # Numeric labels read from text files ('3') become numbers, so that interval and ratio alpha and numeric
         # orders work.
         if self._numeric_labels:
@@ -394,9 +406,11 @@ def labels(*, level: str = "nominal", order: Sequence | None = None, categories:
     Parameters
     ----------
     level : {"nominal", "ordinal", "interval", "ratio"}
-        Level of measurement, used by Krippendorff's alpha.
+        Level of measurement, used by Krippendorff's alpha. Ordinal labels without an ``order`` are ordered as
+        numbers, so they must be numbers; interval and ratio labels must be numbers too.
     order : sequence, optional
-        Order of ordinal labels; giving it makes the level ordinal and adds weighted kappa.
+        Order of ordinal labels, lowest first; giving it makes the level ordinal and quadratic weighted kappa the
+        headline.
     categories : sequence, optional
         Every possible label, for the chance agreement of Gwet's AC1 (by default, the labels of
         ``order``, or those that occur in the data).

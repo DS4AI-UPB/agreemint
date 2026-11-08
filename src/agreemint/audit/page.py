@@ -22,6 +22,7 @@ from .theme import CSS, color_overrides
 __all__ = ["audit_html"]
 
 MAX_CONFUSION_LABELS = 25
+MAX_TABLE_LABELS = 50
 THEMES = ("light", "dark")
 DOWNLOAD_BUTTONS = ("<div class='dl'>"
                     "<button type='button' data-format='png' title='The chart as a PNG image'>Download PNG</button>"
@@ -42,6 +43,9 @@ ELEMENTS_NOTE = ("<h2>Where annotators agree</h2><p class='note'>Element F1 comp
 CONFUSION_NOTE = ("<h2>Label confusion</h2><p class='note'>Rows: the first annotator of each pair; columns: the "
                   "second; all pairs pooled. Each row shows how that annotator's label was labelled by the other. "
                   "\"not marked\" collects units only one of them marked.</p>")
+LABELS_NOTE = ("<h2>Agreement per label</h2><p class='note'>Specific agreement: twice the units both annotators "
+               "gave a label over the units each gave it, which is F1 for that label alone. Means over annotator "
+               "pairs; the last column counts every annotator's units with the label.</p>")
 DISAGREEMENTS_NOTE = ("<h2>Disagreements to adjudicate</h2><p class='note'>Items where the two annotations differ: "
                       "units only one annotator marked, and units both marked with different labels.</p>")
 
@@ -72,12 +76,12 @@ class _AuditPage:
         self.title = title or f"Agreement audit: {self.scheme.name}"
         self.names = ag.annotators
         # Label of the intervals, following the confidence level chosen for the Agreement object.
-        self.ci = ci_label(getattr(ag, "confidence", DEFAULT_CONFIDENCE))
+        self.ci = ci_label(getattr(ag, "confidence", DEFAULT_CONFIDENCE), getattr(ag, "ci_method", "percentile"))
 
     def render(self) -> str:
         """The whole page as one HTML string."""
         sections = (self._head, self._tiles, self._findings, self._pairs, self._elements, self._confusion,
-                    self._reference, self._disagreements, self._methods, self._footer)
+                    self._labels, self._reference, self._disagreements, self._methods, self._footer)
         return "".join(section() for section in sections)
 
     def _head(self) -> str:
@@ -186,6 +190,26 @@ class _AuditPage:
         rows = [[escape(shown[i])] + [str(int(matrix[i, j])) for j in range(k)] for i in range(k)]
         return CONFUSION_NOTE + _figure("confusion", heat) + details("Counts as a table", table([""] + shown, rows))
 
+    def _labels(self) -> str:
+        if self.scheme.presence or not self.report.pairs:
+            return ""
+        per_label = self.ag.per_label()
+        if not 1 <= len(per_label) <= MAX_TABLE_LABELS:
+            return ""
+        with_kappa = any("kappa" in m for m in per_label.values())
+        head = ["label", "specific agreement", self.ci] + (["kappa", self.ci] if with_kappa else []) + ["units"]
+        rows = []
+        for label, m in per_label.items():
+            row = [escape(label), number_cell(m["specific_agreement"]), self._interval_cell(m, "specific_agreement")]
+            if with_kappa:
+                row += [number_cell(m.get("kappa")), self._interval_cell(m, "kappa")]
+            rows.append(row + [str(m["units"])])
+        return LABELS_NOTE + table(head, rows)
+
+    @staticmethod
+    def _interval_cell(metrics, key: str) -> str:
+        return interval(metrics[f"{key}_ci"]) if f"{key}_ci" in metrics else "—"
+
     def _reference_row(self, name, result) -> list[str]:
         if not result.get("n_items"):
             return [escape(name), "0"] + ["n/a"] * 3
@@ -250,6 +274,7 @@ class _AuditPage:
         closed = f"; closed set of {len(s.universe)} units (unchosen units count as agreement)" if s.closed else ""
         case = "; case- and whitespace-insensitive" if not s.case_sensitive else ""
         undefined = "1.0 when agreement is perfect" if ag.degenerate == "one" else "n/a"
+        method = "BCa" if getattr(ag, "ci_method", "percentile") == "bca" else "percentile"
         return ("<h2>How these numbers were computed</h2><ul class='note'>"
                 f"<li>Unit identity: <code>{escape(', '.join(s.identity) or 'item')}</code>; label: "
                 f"<code>{escape(s.label or 'presence')}</code>{attributes}{closed}.</li>"
@@ -257,7 +282,7 @@ class _AuditPage:
                 "<li>Two annotators are compared on the items both finished; "
                 "an empty annotation counts as finished.</li>"
                 f"<li>Undefined coefficients (a single category throughout): reported as {undefined}.</li>"
-                f"<li>Intervals: percentile bootstrap over items, {ag.bootstrap} resamples, seed {ag.seed}.</li></ul>")
+                f"<li>Intervals: {method} bootstrap over items, {ag.bootstrap} resamples, seed {ag.seed}.</li></ul>")
 
     def _footer(self) -> str:
         return (f"<footer>agreemint {__version__} · generated {dt.datetime.now().strftime('%Y-%m-%d %H:%M')}</footer>"

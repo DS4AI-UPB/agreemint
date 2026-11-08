@@ -2,8 +2,9 @@
 Presets of `read` for annotation tools and formats.
 
 Each preset is a function of the scheme that returns the layout arguments of `read` (paths of the item,
-the annotator, the units and the fields) for Label Studio, doccano, Prodigy, the SemEval 2014 and 2016
-ABSA XML formats and the compact export of ACAT.
+the annotator, the units and the fields) for Label Studio, doccano, Prodigy, INCEpTION, the SemEval 2014
+(and MAMS) and 2016 ABSA XML formats, the ASTE, ASQP and ACOS line files, DimABSA and the compact export of
+ACAT.
 
 For relation schemes, the Label Studio and doccano presets read the relations between annotated spans, each
 as a flat list ``[head text, head start, head end, head type, relation, tail text, tail start, tail end,
@@ -14,11 +15,22 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from .formats import COMPACT_TASKS
+from .paths import get
 
 __all__ = ["PRESETS"]
 
 SPAN_VALUE = ("value.text", "value.start", "value.end")
-SEMEVAL_XML = {"format": "xml", "record": ".//sentence", "item": "@id"}
+
+
+def _sentence_id(record):
+    """The id of a SemEval sentence, or its text for files without ids such as MAMS."""
+    sentence_id = get(record, "@id")
+    return sentence_id if sentence_id is not None else get(record, "text")
+
+
+SEMEVAL_XML = {"format": "xml", "record": ".//sentence", "item": _sentence_id}
+#: Keys of the annotations of the DimABSA subtasks (quadruplets, triplets, aspects with ratings).
+DIMABSA_UNITS = ("Quadruplet", "Triplet", "Aspect_VA")
 
 
 def _main_span(scheme) -> str:
@@ -185,5 +197,23 @@ def _compact(scheme):
     return dict(item="text", units=COMPACT_COLUMNS.get(task), parse=task if task in COMPACT_TASKS else "json")
 
 
-PRESETS = {"label_studio": _label_studio, "doccano": _doccano, "prodigy": _prodigy,
-           "semeval2016": _semeval2016, "semeval2014": _semeval2014, "compact": _compact, "acat": _compact}
+def _dimabsa_units(record) -> list | None:
+    return next((record[key] for key in DIMABSA_UNITS if isinstance(record.get(key), list)), None)
+
+
+def _dimabsa(scheme):
+    return dict(item="ID", text="Text", units=_dimabsa_units)
+
+
+def _sentence_tuples(scheme):
+    return dict(format="tuples")
+
+
+def _inception(scheme):
+    return dict(format="webanno")
+
+
+PRESETS = {"label_studio": _label_studio, "doccano": _doccano, "prodigy": _prodigy, "inception": _inception,
+           "semeval2016": _semeval2016, "semeval2014": _semeval2014, "aste_v2": _sentence_tuples,
+           "asqp": _sentence_tuples, "acos": _sentence_tuples, "dimabsa": _dimabsa, "compact": _compact,
+           "acat": _compact}

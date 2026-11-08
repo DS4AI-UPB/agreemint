@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Hashable, Mapping
 from pathlib import Path
 
 from .. import errors
@@ -10,13 +10,16 @@ from ..utils import first_present
 from .cells import CellReader
 from .collect import Collector, cell_annotation, units_annotation
 from .extract import Extractor
-from .formats import bio_to_spans, fit_spans, read_brat, read_conll
+from .formats import (TUPLE_SEPARATOR, WEBANNO_HEADER, bio_to_spans, fit_spans, read_brat, read_conll,
+                      read_sentence_tuples, read_webanno)
 from .paths import describe_keys, get, get_list, guess, has, lists_units
 from .records import format_of, frame_records, read_records
 from .values import clean
 
-__all__ = ["read_source"]
+__all__ = ["read_source", "source_format", "STANDOFF_FORMATS"]
 
+#: Formats read as a whole, without a layout: brat folders, CoNLL, INCEpTION and WebAnno TSV, and sentence####tuples.
+STANDOFF_FORMATS = ("brat", "conll", "webanno", "tuples")
 ITEM_GUESSES = ("id", "item", "item_id", "sentence_id", "sent_id", "doc_id", "document_id", "sid", "@id", "text")
 ANNOTATOR_GUESSES = ("annotator", "annotator_id", "coder", "rater", "user", "username", "_annotator_id",
                      "completed_by")
@@ -67,6 +70,8 @@ class _RecordsReader:
         item = clean(get(record, self.item_path))
         if item is None:
             raise errors.record_without_item(self.item_path, self.location)
+        if not isinstance(item, Hashable):
+            raise errors.item_not_one_value(self.item_path, item, self.location)
         return item
 
     def read(self) -> None:
@@ -151,7 +156,7 @@ class _RecordsReader:
         unit = self.extract(record, record)
         annotator = self._who(record)
         if self.single:
-            value = unit[self.scheme.fields[0]] if isinstance(unit, Mapping) else unit
+            value = unit.get(self.scheme.fields[0]) if isinstance(unit, Mapping) else unit
             self.collector.add(annotator, item, value, self.single)
         else:
             self.collector.add_unit(annotator, item, unit)
@@ -165,17 +170,45 @@ def _records(src, opts) -> list:
     return list(src)
 
 
+def _first_line(path: str) -> str:
+    try:
+        with open(path, encoding="utf-8-sig") as fh:
+            return next((line for line in fh if line.strip()), "")
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def _content_format(path: str, fmt: str) -> str:
+    """WebAnno TSV and sentence-tuple files share extensions with tables; their first line tells them apart."""
+    if fmt == "tsv" and _first_line(path).startswith(WEBANNO_HEADER):
+        return "webanno"
+    if fmt == "csv" and path.lower().endswith(".txt") and TUPLE_SEPARATOR in _first_line(path):
+        return "tuples"
+    return fmt
+
+
+def source_format(path: str, format: str | None = None) -> str:
+    """The format of a file or folder: ``format`` if given, else its extension and, for TSV and .txt, its first line."""
+    return format_of(path, format) if format else _content_format(path, format_of(path, None))
+
+
 def read_source(src, name, scheme, opts: dict, collector: Collector) -> None:
     """Read one source (file, folder, data frame or list of records) into the collector."""
     file_name = None
     if isinstance(src, str):
         file_name = _file_name(src)
-        fmt = format_of(src, opts["format"])
+        fmt = source_format(src, opts["format"])
         if fmt == "brat":
-            collector.add_all(name or file_name, read_brat(src, scheme))
+            collector.add_all(name or file_name, read_brat(src, scheme, opts.get("discontinuous", "join")))
             return
         if fmt == "conll":
             collector.add_all(name or file_name, read_conll(src, opts["tags"], scheme))
+            return
+        if fmt == "webanno":
+            collector.add_all(name or file_name, read_webanno(src, opts.get("layer"), scheme))
+            return
+        if fmt == "tuples":
+            collector.add_all(name or file_name, read_sentence_tuples(src, scheme))
             return
     records = _records(src, opts)
     if opts["where"] is not None:

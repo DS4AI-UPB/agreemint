@@ -119,6 +119,30 @@ def test_audit_charts_have_download_buttons():
     assert "toBlob" in html and not re.search(r"(src|href)=[\"']https?:", html)    # no external resources
 
 
+def test_audit_per_label_table_and_ordinal_headline():
+    rng = random.Random(2)
+    base = [rng.randint(1, 5) for _ in range(40)]
+    data = {name: {i: min(5, max(1, v + rng.randint(-noise, noise))) for i, v in enumerate(base)}
+            for name, noise in (("A", 0), ("B", 1), ("C", 2))}
+    html = am.Agreement(data, am.labels(order=[1, 2, 3, 4, 5]), bootstrap=100, ci_method="bca").audit()
+    assert "Agreement per label" in html and "mean weighted kappa" in html
+    assert "quadratic weighted kappa over annotator pairs" in html
+    assert "95% BCa CI" in html and "BCa bootstrap over items" in html
+
+
+def test_audit_without_shared_items():
+    with pytest.warns(UserWarning, match="share an item"):
+        ag = am.Agreement({"A": {1: "x", 2: "y"}, "B": {3: "x", 4: "y"}}, bootstrap=50)
+    html = ag.audit()
+    assert html.startswith("<!doctype html>") and "Agreement per label" not in html
+
+
+def test_audit_prints_zero_without_a_sign():
+    ag = am.Agreement({"a": {1: "pos", 2: "pos", 3: "neu"}, "b": {1: "neg", 2: "neg", 3: "neu"}}, bootstrap=0)
+    assert ag.pair("a", "b").gwet_ac1 < 0                                       # zero up to rounding error
+    assert "-0.00" not in ag.audit()
+
+
 def test_plots():
     matplotlib = pytest.importorskip("matplotlib")
     matplotlib.use("Agg")

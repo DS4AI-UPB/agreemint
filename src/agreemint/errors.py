@@ -90,6 +90,11 @@ def out_of_range(name, value, interval) -> OptionError:
     return OptionError(f"{name} must be in {interval}, not {value!r}")
 
 
+def too_small(name, value, least) -> OptionError:
+    """OptionError: "<name> must be <least> or more, not <value>"."""
+    return OptionError(f"{name} must be {least} or more, not {value!r}")
+
+
 def unknown_name(what, value, known) -> OptionError:
     """OptionError: "unknown <what> <value>; choose from <known>"."""
     return OptionError(f"unknown {what} {value!r}; choose from {_choices(sorted(known))}")
@@ -183,6 +188,15 @@ def level_needs_single_label() -> SchemeError:
     return SchemeError("ordinal/interval/ratio levels need a label field")
 
 
+def labels_off_the_scale(level, labels) -> SchemeError:
+    """SchemeError: "ordinal labels that are not numbers need their order ..." or "<level> labels must be numbers"."""
+    shown = ", ".join(_reprs(labels)[:3])
+    if level == "ordinal":
+        return SchemeError(f"ordinal labels that are not numbers need their order, lowest first: give order=[...] "
+                           f"(labels such as {shown})")
+    return SchemeError(f"{level} labels must be numbers (labels such as {shown})")
+
+
 def categories_need_label() -> SchemeError:
     """SchemeError: "categories need a label field; a presence scheme has no labels to list"."""
     return SchemeError("categories need a label field; a presence scheme has no labels to list")
@@ -255,6 +269,11 @@ def bare_value(scheme, fields, element) -> AnnotationError:
                            f"An item's annotation is a list of tuples, e.g. [{tuple(fields)}]")
 
 
+def not_one_value(field, value) -> AnnotationError:
+    """AnnotationError: "field <field> holds <value>, not one value; read a list of units with units="."""
+    return AnnotationError(f"field {field!r} holds {value!r}, not one value; read a list of units with units=")
+
+
 def annotations_not_mapping(annotator) -> InputTypeError:
     """InputTypeError: "annotations of <annotator> must map item ids to annotations"."""
     return InputTypeError(f"annotations of {annotator!r} must map item ids to annotations")
@@ -279,6 +298,16 @@ def reserved_annotator_name(a, b) -> OptionError:
                        f"'only_<name>', 'label_differs'); rename the annotator")
 
 
+def bca_with_sampled_annotators() -> OptionError:
+    """OptionError: "BCa intervals resample items only; use annotators='fixed' or ci_method='percentile'"."""
+    return OptionError("BCa intervals resample items only; use annotators='fixed' or ci_method='percentile'")
+
+
+def too_few_to_sample() -> OptionError:
+    """OptionError: "resampling the annotators needs three annotators or more; use annotators='fixed'"."""
+    return OptionError("resampling the annotators needs three annotators or more; use annotators='fixed'")
+
+
 def unknown_annotator(name) -> UnknownAnnotatorError:
     """UnknownAnnotatorError: "unknown annotator: <name>"."""
     return UnknownAnnotatorError(f"unknown annotator: {name!r}")
@@ -292,6 +321,11 @@ def one_annotator_given() -> OptionError:
 def too_few_annotators() -> OptionError:
     """OptionError: "agreement needs at least two annotators"."""
     return OptionError("agreement needs at least two annotators")
+
+
+def no_shared_items() -> CoefficientError:
+    """CoefficientError: "no two annotators share an item; item ids must be equal across annotators"."""
+    return CoefficientError("no two annotators share an item; item ids must be equal across annotators")
 
 
 def metric_not_applicable(key, scheme) -> OptionError:
@@ -341,6 +375,41 @@ def offset_not_whole(field, value) -> ReadError:
     return ReadError(f"{field}: offset {value!r} is not a whole number of characters")
 
 
+def discontinuous_brat_entity(where) -> ReadError:
+    """ReadError: "<file>: <entity> is discontinuous; choose discontinuous='join', 'first' or 'split'"."""
+    return ReadError(f"{where} is discontinuous; choose discontinuous='join', 'first' or 'split'")
+
+
+def bad_tuple_line(path, number) -> ReadError:
+    """ReadError: "<path>, line <number>: the tuples after #### cannot be read"."""
+    return ReadError(f"{path}, line {number}: the tuples after #### cannot be read")
+
+
+def token_index_out_of_range(path, number, n_tokens) -> ReadError:
+    """ReadError: "<path>, line <number>: a token index is outside the <n_tokens> tokens of the sentence"."""
+    return ReadError(f"{path}, line {number}: a token index is outside the {n_tokens} tokens of the sentence")
+
+
+def choose_webanno_layer(path, choices) -> ReadError:
+    """ReadError: "<path>: choose the span layer and feature with layer= (one of <choices>)"."""
+    return ReadError(f"{path}: choose the span layer and feature with layer= (one of {', '.join(choices) or 'none'})")
+
+
+def layout_needs_dict_records() -> ReadError:
+    """ReadError: "guess_layout reads tables and JSON; for XML give the paths, or use a preset"."""
+    return ReadError("guess_layout reads tables and JSON; for XML give the paths, or use a preset")
+
+
+def layout_with_functions() -> OptionError:
+    """OptionError: "a layout with functions cannot be saved; give paths instead"."""
+    return OptionError("a layout with functions cannot be saved; give paths instead")
+
+
+def cannot_write(path, fmt) -> OptionError:
+    """OptionError: "<path>: cannot write <fmt> files; write a .csv, .tsv, .json or .jsonl file"."""
+    return OptionError(f"{path}: cannot write {fmt} files; write a .csv, .tsv, .json or .jsonl file")
+
+
 def invalid_xml(path, error) -> ReadError:
     """ReadError: "<path>: not valid XML (<error>)"."""
     return ReadError(f"{path}: not valid XML ({error})")
@@ -383,6 +452,12 @@ def record_without_item(path, location) -> ReadError:
     return ReadError(f"a record has no item id at {path!r}{location}")
 
 
+def item_not_one_value(path, item, location) -> ReadError:
+    """ReadError: "the item id at <path><location> is <item>, not one value; give the path of the id with item="."""
+    return ReadError(f"the item id at {path!r}{location} is {item!r}, not one value; give the path of the id with "
+                     f"item=")
+
+
 def columns_not_found(columns, location, keys) -> ReadError:
     """ReadError: "columns <columns> not found<location>; the records have: <keys>"."""
     return ReadError(f"columns {columns} not found{location}; the records have: {keys}")
@@ -420,6 +495,11 @@ def unreadable_cell(text, scheme) -> ReadError:
     """
     return ReadError(f"cannot read {text[:PREVIEW]!r} as a list of {scheme} tuples; pass parse= "
                      f"(a function, 'json' or a compact-format task) or use one row per unit")
+
+
+def conll_columns_not_numbers(tags) -> ReadError:
+    """ReadError: "the columns of a CoNLL file are numbers, such as tags=(0, -1), not <tags>"."""
+    return ReadError(f"the columns of a CoNLL file are numbers, such as tags=(0, -1), not {tags!r}")
 
 
 def tokens_tags_mismatch(n_tokens, n_tags) -> ReadError:

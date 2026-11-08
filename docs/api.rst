@@ -10,7 +10,7 @@ Agreement
 .. autoclass:: agreemint.Metrics
 
 .. autoclass:: agreemint.Report
-   :members: scheme, to_dict, to_frame
+   :members: scheme, to_dict, to_frame, table, to_markdown, to_latex, methods
 
 Schemes
 -------
@@ -66,6 +66,19 @@ Reading files
 .. automodule:: agreemint.io.presets
    :no-members:
 
+.. automodule:: agreemint.io.layout
+   :no-members:
+
+.. autofunction:: agreemint.io.guess_layout
+
+.. autofunction:: agreemint.io.ask_layout
+
+.. autofunction:: agreemint.io.save_layout
+
+.. autofunction:: agreemint.io.load_layout
+
+.. autofunction:: agreemint.io.write
+
 Coefficients
 ------------
 
@@ -106,6 +119,8 @@ Bootstrap intervals
 
 .. autofunction:: agreemint.bootstrap.item_samples
 
+.. autofunction:: agreemint.bootstrap.pair_mean_samples
+
 Figures and colors
 ------------------
 
@@ -134,6 +149,12 @@ Figures and colors
 .. autofunction:: agreemint.colors.ramp
 
 .. autofunction:: agreemint.colors.to_hex
+
+Command line
+------------
+
+.. automodule:: agreemint.cli
+   :no-members:
 
 Errors
 ------

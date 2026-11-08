@@ -31,7 +31,9 @@ PARADOX_OBSERVED, PARADOX_KAPPA = 0.85, 0.5
 SMALL_SAMPLE, SHOWN_SMALL = 30, 6
 MIN_BLOCKS, MIN_ANNOTATORS = 3, 3
 # How the page names each headline measure.
-HEADLINE_NAMES = {"cohen_kappa": "kappa", "exact_f1": "exact-tuple F1", "detection_f1": "detection F1"}
+HEADLINE_NAMES = {"cohen_kappa": "kappa", "weighted_kappa_quadratic": "weighted kappa", "exact_f1": "exact-tuple F1",
+                  "detection_f1": "detection F1"}
+KAPPA_HEADLINES = ("cohen_kappa", "weighted_kappa_quadratic")
 
 
 def kappa_band(k: float) -> str:
@@ -71,6 +73,11 @@ def _headline(c: _Context):
         return [(INFO, f"Mean Cohen's kappa over annotator pairs is {number(score)} "
                        f"({kappa_band(score)} on the Landis & Koch scale, a convention rather than a "
                        f"quality standard).")]
+    if c.scheme.headline == "weighted_kappa_quadratic":
+        return [(INFO, f"Mean quadratic weighted kappa over annotator pairs is {number(score)} "
+                       f"({kappa_band(score)} on the Landis & Koch scale, a convention rather than a quality "
+                       f"standard). Near misses on the ordered scale count as partial agreement; unweighted kappa, "
+                       f"which counts every disagreement in full, is {number(c.mean.get('cohen_kappa', NAN))}.")]
     if c.scheme.headline == "exact_f1":
         return [(INFO, f"Mean exact-tuple F1 over annotator pairs is {number(score)}: the share of labeled units "
                        f"that both annotators marked with the same label. With one label per unit, it is the "
@@ -126,7 +133,7 @@ def _boundaries(c: _Context):
 
 def _kappa_paradox(c: _Context):
     observed, kappa = c.mean.get("observed_agreement"), c.mean.get("cohen_kappa")
-    if c.scheme.headline != "cohen_kappa":
+    if c.scheme.headline not in KAPPA_HEADLINES:
         return []
     if not _defined(observed, kappa) or observed < PARADOX_OBSERVED or kappa > PARADOX_KAPPA:
         return []
@@ -142,6 +149,20 @@ def _weakest_field(c: _Context):
     worst = min(fields, key=fields.get)
     others = ", ".join(f"{escape(k)} {number(v)}" for k, v in fields.items() if k != worst)
     return [(INFO, f"Of the fields, <b>{escape(worst)}</b> agrees least (F1 {number(fields[worst])}); {others}.")]
+
+
+def _weakest_label(c: _Context):
+    if c.scheme.presence or not c.report.pairs:
+        return []
+    labels = {k: m["specific_agreement"] for k, m in c.ag.per_label(bootstrap=0).items()
+              if not math.isnan(m["specific_agreement"])}
+    if len(labels) < 2:
+        return []
+    worst, best = min(labels, key=labels.get), max(labels, key=labels.get)
+    if labels[best] - labels[worst] <= GAP:
+        return []
+    return [(INFO, f"Of the labels, <b>{escape(worst)}</b> agrees least (specific agreement "
+                   f"{number(labels[worst])}, against {number(labels[best])} for {escape(best)}).")]
 
 
 def _annotator_means(c: _Context) -> dict:
@@ -240,7 +261,7 @@ def _reference_trends(c: _Context):
     return out
 
 
-CHECKS = (_headline, _alpha, _detection_or_labeling, _boundaries, _kappa_paradox, _weakest_field,
+CHECKS = (_headline, _alpha, _detection_or_labeling, _boundaries, _kappa_paradox, _weakest_field, _weakest_label,
           _weak_annotator, _small_samples, _incomplete_items, _open_set_kappa, _reference_threshold,
           _reference_trends)
 

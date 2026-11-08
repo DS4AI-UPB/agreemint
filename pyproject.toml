@@ -54,6 +54,9 @@ dev = [
 ]
 docs = ["sphinx>=7"]
 
+[project.scripts]
+agreemint = "agreemint.cli:main"
+
 [project.urls]
 Homepage = "https://github.com/DS4AI-UPB/agreemint"
 Issues = "https://github.com/DS4AI-UPB/agreemint/issues"

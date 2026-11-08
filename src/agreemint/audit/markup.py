@@ -3,14 +3,14 @@ from __future__ import annotations
 
 import html
 
-from ..utils import is_missing
+from ..utils import fixed, is_missing
 
 __all__ = ["number", "escape", "shorten", "number_cell", "interval", "table", "details", "lines_of"]
 
 
 def number(v, digits: int = 2) -> str:
     """A number with ``digits`` decimals, or ``n/a``."""
-    return "n/a" if is_missing(v) else f"{v:.{digits}f}"
+    return "n/a" if is_missing(v) else fixed(v, digits)
 
 
 def escape(s) -> str:

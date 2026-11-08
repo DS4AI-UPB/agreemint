@@ -63,8 +63,8 @@ def is_int(v) -> bool:
 
 
 def is_number(v) -> bool:
-    """Whether ``v`` is an int or float (and not a bool)."""
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+    """Whether ``v`` is a real number, such as an int, a float or a NumPy number (and not a bool)."""
+    return isinstance(v, numbers.Real) and not isinstance(v, bool)
 
 
 def to_flag(s: str) -> bool | None:
@@ -105,6 +105,17 @@ def squash_spaces(s) -> str:
 def fold_case(s: str, case_sensitive: bool) -> str:
     """Lower-case ``s`` unless ``case_sensitive``."""
     return s if case_sensitive else s.lower()
+
+
+def counted(n: int, noun: str) -> str:
+    """``n`` and the noun, plural unless ``n`` is 1: ``1 item``, ``3 items``."""
+    return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
+
+
+def fixed(v: float, digits: int = 3) -> str:
+    """``v`` with ``digits`` decimals; a value that rounds to zero prints as 0.000, not -0.000."""
+    text = f"{v:.{digits}f}"
+    return text[1:] if text.startswith("-") and float(text) == 0 else text
 
 
 def first_present(mapping: Mapping, keys: Iterable, default=None):

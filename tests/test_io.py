@@ -220,6 +220,76 @@ def test_semeval2014_xml():
     assert cats["semeval14"]["814"] == [{"category": "service", "polarity": "negative"}]
 
 
+def test_semeval2014_preset_reads_files_without_sentence_ids(tmp_path):
+    path = tmp_path / "ana.xml"                                        # as in MAMS
+    path.write_text("<sentences><sentence><text>The decor is bad but the food is good.</text><aspectTerms>"
+                    "<aspectTerm from='4' polarity='negative' term='decor' to='9'/>"
+                    "<aspectTerm from='25' polarity='positive' term='food' to='29'/></aspectTerms></sentence>"
+                    "</sentences>")
+    data = am.read(path, am.atsa(), preset="semeval2014")
+    assert data["ana"]["The decor is bad but the food is good."][1] == {
+        "aspect": {"text": "food", "start": 25, "end": 29}, "polarity": "positive"}
+
+
+def test_sentence_tuple_files(tmp_path):
+    aste = tmp_path / "aste.txt"
+    aste.write_text("The food is great .####[([1], [3], 'POS')]\n"
+                    "But the staff was so rude .####[([2], [4, 5], 'NEG')]\n")
+    data = am.read({"ana": aste}, am.aste())
+    assert data["ana"]["But the staff was so rude ."] == [(("staff", 8, 13), ("so rude", 18, 25), "negative")]
+    asqp = tmp_path / "asqp.txt"
+    asqp.write_text("the food is great####[['food', 'food quality', 'positive', 'great']]\n"
+                    "nice place####[['NULL', 'restaurant general', 'positive', 'nice']]\n")
+    quads = am.read({"ana": asqp}, am.asqp(), preset="asqp")["ana"]
+    assert quads["nice place"] == [("NULL", "restaurant general", "positive", "nice")]
+    assert am.Agreement({"A": quads, "B": quads}, am.asqp(), bootstrap=0).f1(kind="exact") == 1.0
+    asqp.write_text("broken####[('food'\n")
+    with pytest.raises(ValueError, match="line 1"):
+        am.read({"ana": asqp}, am.asqp())
+
+
+def test_sentence_tuple_lines_that_cannot_be_read(tmp_path):
+    path = tmp_path / "aste.txt"
+    for line, message in (("The food####[([7], [1], 'POS')]", "outside the 2 tokens"),
+                          ("The food####[([-1], [1], 'POS')]", "outside the 2 tokens"),
+                          ("The food####[([], [1], 'POS')]", "cannot be read")):
+        path.write_text(line + "\n")
+        with pytest.raises(am.errors.ReadError, match=f"line 1: .*{message}"):
+            am.read({"ana": path}, am.aste())
+
+
+def test_inception_tsv_files(tmp_path):
+    lines = ["#FORMAT=WebAnno TSV 3.3",
+             "#T_SP=de.tudarmstadt.ukp.dkpro.core.api.ner.type.NamedEntity|identifier|value",
+             "#T_SP=webanno.custom.Aspect|polarity", "", "",
+             "#Text=Maria Pop works at Contoso .",
+             "1-1\t0-5\tMaria\t*[1]\tPER[1]\t_", "1-2\t6-9\tPop\t*[1]\tPER[1]\t_", "1-3\t10-15\tworks\t_\t_\t_",
+             "1-4\t16-18\tat\t_\t_\t_", "1-5\t19-26\tContoso\t*\tORG\tpositive", "1-6\t27-28\t.\t_\t_\t_", "",
+             "#Text=The pizza crust was great .",
+             "2-1\t29-32\tThe\t_\t_\t_", "2-2\t33-38\tpizza\t*[3]|*\tPER[3]|ORG\tnegative[2]",
+             "2-3\t39-44\tcrust\t*[3]\tPER[3]\tnegative[2]", "2-4\t45-48\twas\t_\t_\t_", "2-5\t49-54\tgreat\t_\t_\t_"]
+    path = tmp_path / "ana.tsv"
+    path.write_text("\n".join(lines) + "\n")
+    entities = am.read({"ana": path}, am.spans())["ana"]
+    assert entities["Maria Pop works at Contoso ."] == [(("Maria Pop", 0, 9), "PER"), (("Contoso", 19, 26), "ORG")]
+    assert entities["The pizza crust was great ."] == [(("pizza crust", 33, 44), "PER"), (("pizza", 33, 38), "ORG")]
+    aspects = am.read({"ana": path}, am.atsa(), layer="Aspect")["ana"]                # a custom layer
+    assert aspects["The pizza crust was great ."] == [(("pizza crust", 33, 44), "negative")]
+    with pytest.raises(ValueError, match="NamedEntity, Aspect"):
+        am.read({"ana": path}, am.spans(), layer="Event")
+
+
+def test_dimabsa_preset(tmp_path):
+    path = tmp_path / "ana.jsonl"
+    path.write_text(json.dumps({"ID": "r1", "Text": "The pizza was great",
+                                "Quadruplet": [{"Aspect": "pizza", "Category": "FOOD#QUALITY", "Opinion": "great",
+                                                "VA": "7.50#6.25"}]}) + "\n" +
+                    json.dumps({"ID": "r2", "Text": "Nothing here", "Quadruplet": []}) + "\n")
+    data = am.read(path, am.dimasqp(), preset="dimabsa")
+    assert data["ana"]["r1"] == [{"Aspect": "pizza", "Category": "FOOD#QUALITY", "Opinion": "great", "VA": "7.50#6.25"}]
+    assert data["ana"]["r2"] == []
+
+
 def test_conll_files():
     data = am.read({"ana": FMT / "ner_ana.conll", "ion": FMT / "ner_ion.conll"}, am.spans())
     assert data["ana"]["d1"] == [(("Maria Pop", 0, 9), "PER"), (("Contoso", 19, 26), "ORG")]
@@ -235,6 +305,12 @@ def test_conll_files_with_untyped_tags(tmp_path):
     assert am.Agreement(data, am.ate(), bootstrap=0).f1() == 1.0       # typed or not, the same aspect
 
 
+def test_conll_columns_are_numbers():
+    assert am.read(FMT / "ner_ana.conll", am.spans(), tags=(0, -1)) == am.read(FMT / "ner_ana.conll", am.spans())
+    with pytest.raises(am.errors.ReadError, match="the columns of a CoNLL file are numbers"):
+        am.read(FMT / "ner_ana.conll", am.spans(), tags=("tokens", "ner_tags"))
+
+
 def test_brat_directories():
     src = {"ana": FMT / "brat_ana", "ion": FMT / "brat_ion"}
     ents = am.Agreement.read(src, am.spans(), bootstrap=0)
@@ -247,6 +323,18 @@ def test_brat_directories():
 def test_discontinuous_brat_entities_warn():
     with pytest.warns(UserWarning, match="discontinuous"):
         am.read({"ana": FMT / "brat_ana"}, am.spans())
+
+
+def test_discontinuous_brat_entities_as_fragments(tmp_path):
+    folder = tmp_path / "ana"
+    folder.mkdir()
+    (folder / "d1.ann").write_text("T1\tFood 4 9;18 23\tpizza pasta\nT2\tFood 30 35\tbread\n")
+    first = am.read({"ana": folder}, am.spans(), discontinuous="first")["ana"]["d1"]
+    split = am.read({"ana": folder}, am.spans(), discontinuous="split")["ana"]["d1"]
+    assert first == [(("pizza", 4, 9), "Food"), (("bread", 30, 35), "Food")]
+    assert split == [(("pizza", 4, 9), "Food"), (("pasta", 18, 23), "Food"), (("bread", 30, 35), "Food")]
+    with pytest.raises(ValueError, match="T1 is discontinuous"):
+        am.read({"ana": folder}, am.spans(), discontinuous="error")
 
 
 def test_acat_preset_and_bio_in_json():
@@ -322,6 +410,34 @@ def test_an_item_annotated_twice_by_one_annotator_warns():
     assert len(data["1"][1]) == 2
 
 
+def test_duplicate_annotations_can_keep_the_first_or_the_last():
+    span = {"type": "labels", "value": {"start": 4, "end": 9, "text": "pizza", "labels": ["FOOD"]}}
+    wider = {"type": "labels", "value": {"start": 0, "end": 9, "text": "The pizza", "labels": ["FOOD"]}}
+    task = {"id": 1, "data": {"text": "The pizza was great."},
+            "annotations": [{"completed_by": 1, "result": [span]}, {"completed_by": 1, "result": [wider]}]}
+    first = am.read([task], am.spans(), preset="label_studio", duplicates="first")["1"][1]
+    last = am.read([task], am.spans(), preset="label_studio", duplicates="last")["1"][1]
+    assert [u["entity"]["start"] for u in first] == [4] and [u["entity"]["start"] for u in last] == [0]
+    with pytest.raises(ValueError, match="twice"):
+        am.read([task], am.spans(), preset="label_studio", duplicates="error")
+
+
+def test_reading_only_empty_annotations_warns():
+    span = {"id": "a", "type": "labels", "value": {"start": 4, "end": 9, "text": "pizza", "labels": ["FOOD"]}}
+    task = {"id": 1, "data": {"text": "The pizza was great."}, "annotations": [{"completed_by": 1, "result": [span]}]}
+    with pytest.warns(UserWarning, match="no relations were found"):
+        data = am.read([task], am.relations(), preset="label_studio")
+    assert data == {"1": {1: []}}
+
+
+def test_a_field_empty_in_every_unit_warns():
+    rows = [{"sid": 1, "coder": "ana", "term": "pizza", "sentiment": "pos"},
+            {"sid": 1, "coder": "ion", "term": "pizza", "sentiment": "neg"}]
+    with pytest.warns(UserWarning, match="field 'polarity' is empty in every unit read"):
+        data = am.read(rows, am.atsa(), item="sid", annotator="coder", fields={"aspect": "term", "polarity": "label"})
+    assert data["ana"][1] == [{"aspect": "pizza", "polarity": None}]
+
+
 # ------------------------------------------------------------------------ formats and helpers
 def test_parse_acat_strings():
     assert io.parse_acat("acsa", "food:positive:0;price:negative:1;service:neutral") == [
@@ -362,6 +478,34 @@ def test_untyped_bio_tags():
     assert io.bio_to_spans(["pizza", "is", "good"], ["S", "O", "O"]) == [(("pizza", 0, 5), None)]
 
 
+def test_files_read_whole_need_no_layout(tmp_path):
+    aste = tmp_path / "ana.txt"
+    aste.write_text("The food is great .####[([1], [3], 'POS')]\n")
+    inception = tmp_path / "ana.tsv"
+    inception.write_text("#FORMAT=WebAnno TSV 3.3\n#T_SP=webanno.custom.Aspect|polarity\n\n\n#Text=Good food\n"
+                         "1-1\t0-4\tGood\t_\t\n1-2\t5-9\tfood\tpositive\t\n")
+    for path, fmt in ((FMT / "ner_ana.conll", "conll"), (FMT / "brat_ana", "brat"), (aste, "tuples"),
+                      (inception, "webanno")):
+        assert dict(io.guess_layout(path, am.atsa())) == {"format": fmt}
+        assert dict(io.ask_layout(path, am.atsa(), ask=lambda prompt: pytest.fail(prompt))) == {"format": fmt}
+        assert io.peek(path) == f"{path}: {fmt} file; read it with am.read(path, scheme)"
+
+
+def test_guess_layout_keeps_the_item_text_apart_from_span_text():
+    rows = [{"id": 1, "text": "Maria works at Contoso", "annotator": a, "start": s, "end": e, "label": t}
+            for a, s, e, t in (("ana", 0, 5, "PER"), ("ana", 15, 22, "ORG"), ("ion", 0, 5, "PER"))]
+    layout = io.guess_layout(rows, am.spans())
+    assert layout["fields"] == {"entity": (None, "start", "end"), "type": "label"} and layout["text"] == "text"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        data = am.read(rows, am.spans(), layout=layout)
+    assert data["ana"][1][1] == {"entity": {"text": "Contoso", "start": 15, "end": 22}, "type": "ORG"}
+    rows = [{"id": 1, "sentence": "Maria works at Contoso", "coder": a, "text": w, "start": s, "end": e}
+            for a, w, s, e in (("ana", "Maria", 0, 5), ("ana", "Contoso", 15, 22), ("ion", "Maria", 0, 5))]
+    layout = io.guess_layout(rows, am.spans(typed=False))
+    assert layout["fields"] == {"entity": ("text", "start", "end")} and layout["text"] == "sentence"
+
+
 def test_read_records_formats(tmp_path):
     assert io.read_records(DATA / "22_json_lines_content.json") == [{"text": "a pizza"}, {"text": "b pizza"}]
     p = tmp_path / "one.json"
@@ -373,6 +517,79 @@ def test_read_records_formats(tmp_path):
     t.write_text("text;label\nhi;pos\n")
     assert io.read_records(t) == [{"text": "hi", "label": "pos"}]   # delimiter sniffed
     assert io.read_labels(DATA / "15_labels.txt") == ["food", "service", "price", "ambience"]
+
+
+def test_guess_and_ask_layout():
+    rows = [{"sid": 1, "coder": "ana", "term": "pizza", "from": 4, "to": 9, "sentiment": "pos", "note": ""},
+            {"sid": 1, "coder": "ion", "term": "pizza", "from": 4, "to": 9, "sentiment": "neg", "note": ""}]
+    layout = io.guess_layout(rows, am.atsa())
+    assert layout == {"item": "sid", "annotator": "coder", "fields": {"aspect": ("term", "from", "to"),
+                                                                      "polarity": "sentiment"}}
+    assert "keys not used: note" in repr(layout)
+    assert am.read(rows, am.atsa(), **layout)["ion"][1][0]["polarity"] == "neg"
+    answers = iter(["", "", "term", "from", "to", "note"])                    # Enter keeps the guess
+    asked = io.ask_layout(rows, am.atsa(), ask=lambda prompt: next(answers))
+    assert asked["fields"] == {"aspect": ("term", "from", "to"), "polarity": "note"}
+    nested = [{"ID": "r1", "Text": "x", "Quadruplet": [{"Aspect": "a", "Category": "c", "Opinion": "o", "VA": "1#1"}]}]
+    assert io.guess_layout(nested, am.dimasqp())["units"] == "Quadruplet"
+
+
+def test_asked_layout_keeps_the_item_text():
+    rows = [{"sid": 1, "coder": "ana", "sentence": "The pizza was great", "from": 4, "to": 9, "sentiment": "pos"}]
+    asked = io.ask_layout(rows, am.atsa(), ask=lambda prompt: "")              # Enter keeps every guess
+    assert asked["text"] == "sentence"
+    assert am.read(rows, am.atsa(), **asked)["ana"][1][0]["aspect"] == {"text": "pizza", "start": 4, "end": 9}
+
+
+def test_a_label_not_found_reads_no_annotations():
+    with pytest.raises(am.errors.ReadError, match="no annotations found"):
+        am.read([{"id": 1, "coder": "ana", "answer": "pos"}], am.labels(), fields={})
+
+
+def test_item_ids_and_labels_must_be_one_value():
+    with pytest.raises(am.errors.ReadError, match="the item id at 'id' is {'\\$oid': '65a1'}, not one value"):
+        am.read([{"id": {"$oid": "65a1"}, "coder": "ana", "label": "pos"}], am.labels())
+    assert am.read([{"id": {"$oid": "65a1"}, "coder": "ana", "label": "pos"}], am.labels(), item="id.$oid") == {
+        "ana": {"65a1": "pos"}}
+    with pytest.raises(am.errors.AnnotationError, match="expects one label per item"):
+        am.read([{"id": 1, "coder": "ana", "units": [["pizza", "pos"]]}], am.labels(), units="units")
+
+
+def test_layouts_are_saved_and_reused(tmp_path):
+    rows = [{"sid": 1, "coder": "ana", "term": "pizza", "from": 4, "to": 9, "sentiment": "pos"}]
+    path = io.save_layout(io.guess_layout(rows, am.atsa()), tmp_path / "layout.json")
+    assert io.load_layout(path)["fields"]["aspect"] == ("term", "from", "to")
+    assert am.read(rows, am.atsa(), layout=path) == am.read(rows, am.atsa(), layout=io.guess_layout(rows, am.atsa()))
+    with pytest.raises(ValueError, match="functions"):
+        io.save_layout({"item": len}, tmp_path / "bad.json")
+
+
+@pytest.mark.parametrize("extension", ["csv", "tsv", "json", "jsonl"])
+def test_written_files_read_back_to_the_same_agreement(tmp_path, extension):
+    data = am.read(FMT / "triplets_long.csv", am.aste(), item="sentence_id", annotator="coder",
+                   fields=TRIPLET_FIELDS, recode={"polarity": SENT})
+    again = am.read(io.write(data, tmp_path / f"triplets.{extension}", am.aste()), am.aste())
+    assert again["ana"]["s2"] == []                                       # finished, nothing marked
+    before, after = (am.Agreement(d, am.aste(), bootstrap=0).report().mean for d in (data, again))
+    assert before == after
+
+
+def test_written_ratings_read_back(tmp_path):
+    data = {"A": {"s1": [("pizza", "great", (7.5, 6.25))]}, "B": {"s1": [("pizza", "great", "7.00#6.25")]}}
+    path = io.write(data, tmp_path / "dim.csv", am.dimaste())
+    assert "7.5#6.25" in path.read_text()
+    back = am.Agreement.read(str(path), am.dimaste(), bootstrap=0).pair("A", "B")
+    assert back.va_rmse == am.Agreement(data, am.dimaste(), bootstrap=0).pair("A", "B").va_rmse == 0.5
+
+
+def test_written_implicit_spans_read_back(tmp_path):
+    data = {"A": {"s1": [None, ("pizza", 4, 9)]}, "B": {"s1": [None]}}           # None: an implicit aspect
+    path = io.write(data, tmp_path / "terms.csv", am.ate())
+    assert "s1,B,NULL,," in path.read_text()
+    before, after = (am.Agreement(d, am.ate(), bootstrap=0).pair("A", "B") for d in (data, am.read(path, am.ate())))
+    assert before.detection_f1 == after.detection_f1 == pytest.approx(2 / 3)
+    with pytest.raises(am.errors.OptionError, match="cannot write excel files"):
+        io.write(data, tmp_path / "terms.xlsx", am.ate())
 
 
 # ------------------------------------------------------------------- the ACAT end-to-end files

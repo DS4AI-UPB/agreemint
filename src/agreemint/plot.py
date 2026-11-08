@@ -15,7 +15,7 @@ import numpy as np
 from . import errors
 from .colors import DEFAULT_COLORS, DEFAULT_RAMP, ink_on, interpolate, palette, ramp as _ramp_stops, \
     reset_colors, set_colors
-from .utils import require
+from .utils import fixed, require
 
 __all__ = ["pairwise", "confusion", "elements", "blocks", "figures", "set_colors", "reset_colors",
            "PALETTE", "SEQUENTIAL"]
@@ -130,7 +130,7 @@ def pairwise(ag, metric: str = "score", *, ax=None, vmin: float | None = None, v
             if i == j:
                 _cell_text(ax, i, j, "—", INK_3)
             elif np.isfinite(matrix[i, j]):
-                _cell_text(ax, i, j, f"{matrix[i, j]:.2f}", _text_on(stops, matrix[i, j], lo, vmax))
+                _cell_text(ax, i, j, fixed(matrix[i, j], 2), _text_on(stops, matrix[i, j], lo, vmax))
     _matrix_ticks(ax, names, names, rotate=k > 4)
     bar = ax.figure.colorbar(image, ax=ax, fraction=0.046, pad=0.04)
     bar.outline.set_visible(False)

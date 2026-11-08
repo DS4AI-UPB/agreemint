@@ -96,13 +96,30 @@ def test_only_shared_items_are_compared_and_none_means_not_done():
 
 def test_no_shared_items_warns():
     with pytest.warns(UserWarning, match="no two annotators share an item"):
-        am.Agreement({"A": {"s1": "pos"}, "B": {"S1 ": "pos"}}, bootstrap=0)    # ids written differently
+        am.Agreement({"A": {"s1": "pos"}, "B": {"s2": "pos"}}, bootstrap=0)
+
+
+def test_item_ids_written_differently_warn():
+    with pytest.warns(UserWarning, match="written differently"):
+        am.Agreement({"A": {"s1": "pos", 2: "neg", "s3": "pos"}, "B": {"S1 ": "pos", "2": "neg", "s3": "pos"}},
+                     bootstrap=0)
 
 
 def test_empty_everywhere_is_degenerate():
     data = {"A": {0: [], 1: []}, "B": {0: [], 1: []}}
     assert math.isnan(am.Agreement(data, am.ate(), bootstrap=0).score())
     assert am.Agreement(data, am.ate(), degenerate="one", bootstrap=0).score() == 1.0
+
+
+def test_degenerate_one_covers_every_f1():
+    data = {"A": {0: [], 1: []}, "B": {0: [], 1: []}}
+    m = am.Agreement(data, am.spans(), degenerate="one", bootstrap=0).pair("A", "B")
+    assert m.detection_f1 == m.exact_f1 == m.lenient_f1 == 1.0 and m.element_f1 == {"entity": 1.0, "type": 1.0}
+    m = am.Agreement(data, am.spans(), bootstrap=0).pair("A", "B")
+    assert math.isnan(m.lenient_f1) and math.isnan(m.element_f1["entity"])
+    data = {"A": {0: [], 1: [(("x", 0, 1), "P")], 2: []}, "B": {0: [], 1: [(("x", 0, 1), "P")], 2: []}}
+    m = am.Agreement(data, am.spans(), degenerate="one", bootstrap=200, intervals="all").pair("A", "B")
+    assert m.lenient_f1_ci == m.exact_f1_ci == (1.0, 1.0) and "lenient_f1_ci_undefined" not in m
 
 
 def test_three_annotators_light_alpha_fleiss():
@@ -128,6 +145,34 @@ def test_alpha_with_missing_items_uses_pairable_ones():
     assert math.isnan(ag.fleiss())                     # no item done by everyone
 
 
+def test_distance_alpha_matches_its_definition():
+    a = {0: [("pizza", "pos")], 1: [("staff", "neg"), ("wine", "pos")], 2: [], 3: [("view", "pos")]}
+    b = {0: [("pizza", "pos")], 1: [("staff", "pos")], 2: [("bread", "neg")], 3: [("view", "pos")]}
+
+    def distance(x, y):
+        x, y = set(x), set(y)
+        return 1 - 2 * len(x & y) / (len(x) + len(y)) if x or y else 0.0
+
+    observed = sum(distance(a[i], b[i]) for i in a) / len(a)
+    annotations = [(i, ann) for i in a for ann in (a[i], b[i])]
+    between = [distance(x, y) for n, (i, x) in enumerate(annotations) for j, y in annotations[n + 1:] if i != j]
+    m = am.Agreement({"A": a, "B": b}, am.atsa(), bootstrap=0).distance_alpha()
+    assert m.observed_distance == pytest.approx(observed)
+    assert m.expected_distance == pytest.approx(sum(between) / len(between))
+    assert m.distance_alpha == pytest.approx(1 - observed / m.expected_distance)
+
+
+def test_distance_alpha_gives_partial_credit():
+    a = {i: [((f"w{i}", 3 * i, 3 * i + 2), "pos")] for i in range(20)}
+    b = {i: [((f"w{i}", 3 * i, 3 * i + (2 if i % 2 else 3)), "pos")] for i in range(20)}    # half the boundaries differ
+    ag = am.Agreement({"A": a, "B": b}, am.atsa(), bootstrap=200)
+    exact, lenient = ag.distance_alpha(), ag.distance_alpha("lenient")
+    assert lenient.distance_alpha == 1.0 > exact.distance_alpha
+    lo, hi = exact.distance_alpha_ci
+    assert lo <= exact.distance_alpha <= hi
+    assert am.Agreement({"A": a, "B": a}, am.atsa(), bootstrap=0).distance_alpha().distance_alpha == 1.0
+
+
 def test_ordinal_labels():
     sk = pytest.importorskip("sklearn.metrics")
     order = ["bad", "ok", "good", "great"]
@@ -150,6 +195,31 @@ def test_ordinal_labels_off_the_scale():
     m = ag.pair("A", "B")
     assert m.cohen_kappa == pytest.approx(am.cohen_kappa(a, b))        # nominal measures keep the item
     assert m.weighted_kappa_quadratic == 1.0 and ag.alpha() == 1.0      # ordered ones leave it out
+
+
+def test_ordinal_labels_without_an_order_must_be_numbers():
+    sk = pytest.importorskip("sklearn.metrics")
+    a, b = ["low", "mid", "high", "mid"], ["low", "high", "high", "mid"]
+    with pytest.raises(am.errors.SchemeError, match="need their order"):
+        am.Agreement({"A": dict(enumerate(a)), "B": dict(enumerate(b))}, am.labels(level="ordinal"))
+    a, b = ["1", "2", "10", "2"], ["1", "10", "10", "2"]                  # numbers as read from a CSV file
+    m = am.Agreement({"A": dict(enumerate(a)), "B": dict(enumerate(b))}, am.labels(level="ordinal"),
+                     bootstrap=0).pair("A", "B")
+    assert m.score == pytest.approx(sk.cohen_kappa_score([1, 2, 10, 2], [1, 10, 10, 2], weights="quadratic"))
+    with pytest.raises(am.errors.SchemeError, match="interval labels must be numbers"):
+        am.Agreement({"A": {1: "1", 2: "n/a"}, "B": {1: "1", 2: "2"}}, am.labels(level="interval"))
+
+
+def test_ordinal_headline_is_quadratic_weighted_kappa():
+    sk = pytest.importorskip("sklearn.metrics")
+    order = ["bad", "ok", "good", "great"]
+    a = ["bad", "ok", "good", "great", "ok", "good", "bad", "great"]
+    b = ["ok", "ok", "great", "great", "bad", "good", "bad", "good"]
+    m = am.Agreement({"A": dict(enumerate(a)), "B": dict(enumerate(b))}, am.labels(order=order)).pair("A", "B")
+    assert m.score_metric == "weighted_kappa_quadratic"
+    assert m.score == pytest.approx(sk.cohen_kappa_score(a, b, labels=order, weights="quadratic"))
+    lo, hi = m.score_ci
+    assert lo <= m.score <= hi
 
 
 def test_relations_end_to_end():
@@ -293,6 +363,50 @@ def test_annotator_names_that_clash_with_disagreement_keys():
             ag.disagreements(a, b)
 
 
+def test_agreement_per_label():
+    sk = pytest.importorskip("sklearn.metrics")
+    a, b = list("xyxyyxzz"), list("xyyyxxzy")
+    ag = am.Agreement({"A": dict(enumerate(a)), "B": dict(enumerate(b))}, bootstrap=0)
+    for label, m in ag.per_label("A", "B").items():
+        both = sum(x == y == label for x, y in zip(a, b))
+        assert m.specific_agreement == pytest.approx(2 * both / (a.count(label) + b.count(label)))
+        assert m.kappa == pytest.approx(sk.cohen_kappa_score([x == label for x in a], [y == label for y in b]))
+        assert (m.units_a, m.units_b) == (a.count(label), b.count(label))
+    # for tuples, specific agreement is exact-tuple F1 restricted to one label, and kappa does not apply
+    tuples = am.Agreement({"A": {0: A_ASTE}, "B": {0: B_ASTE}}, am.aste(), bootstrap=0)
+    per = tuples.per_label("A", "B")
+    shared = sum(m.specific_agreement * (m.units_a + m.units_b) / 2 for m in per.values())
+    assert 2 * shared / sum(m.units_a + m.units_b for m in per.values()) == pytest.approx(tuples.f1(kind="exact"))
+    assert "kappa" not in per["positive"]
+    relations = am.Agreement({"A": {0: [("coffee", "drink", "contains", "cup", "container")]},
+                              "B": {0: [("cup", "container", "contains", "coffee", "drink")]}}, am.relations())
+    assert list(relations.per_label("A", "B")) == ["contains"]                 # grouped without the direction
+    with pytest.raises(am.errors.OptionError):
+        am.Agreement({"A": {0: ["pizza"]}, "B": {0: ["pizza"]}}, am.ate()).per_label()
+
+
+def test_without_shared_items_per_label_and_mean_interval_say_so():
+    with pytest.warns(UserWarning, match="share an item"):
+        ag = am.Agreement({"A": {1: "x", 2: "y"}, "B": {3: "x", 4: "y"}})
+    for method in (ag.per_label, ag.mean_interval):
+        with pytest.raises(am.errors.CoefficientError, match="no two annotators share an item"):
+            method()
+    with pytest.raises(am.errors.OptionError, match="at least two annotators"):
+        am.Agreement({"A": {1: "x"}}).mean_interval()
+
+
+def test_agreement_per_label_over_pairs():
+    data = {"A": dict(enumerate("xyxyxyxyxy")), "B": dict(enumerate("xyxyxyyyxy")), "C": dict(enumerate("xxxyxyxyxx"))}
+    ag = am.Agreement(data, bootstrap=200)
+    per = ag.per_label()
+    pairs = [ag.per_label(a, b)["x"].specific_agreement for a, b in (("A", "B"), ("A", "C"), ("B", "C"))]
+    assert per["x"].specific_agreement == pytest.approx(sum(pairs) / 3)
+    assert per["x"].units == sum(v.count("x") for v in ("xyxyxyxyxy", "xyxyxyyyxy", "xxxyxyxyxx"))
+    assert per["x"].n_pairs == 3
+    lo, hi = per["x"].specific_agreement_ci
+    assert lo <= per["x"].specific_agreement <= hi
+
+
 def test_terminal_friendly_output():
     ag = am.Agreement({"A": {0: A_ASTE, 1: A_ASTE}, "B": {0: B_ASTE, 1: A_ASTE}}, am.aste(), bootstrap=20)
     assert type(ag.alpha()) is float and type(ag.cohen()) is float
@@ -329,6 +443,65 @@ def test_report_outputs():
     pd = pytest.importorskip("pandas")
     df = rep.to_frame()
     assert isinstance(df, pd.DataFrame) and len(df) == 3 and "element_f1.aspect" in df.columns
+
+
+def test_report_tables_and_methods_paragraph():
+    ag = am.Agreement({"A": {0: A_ASTE, 1: []}, "B": {0: B_ASTE, 1: []}, "C": {0: A_ASTE}}, am.aste(), bootstrap=50)
+    rep = ag.report()
+    rows = rep.table()
+    assert rows[0] == ["pair", "items", "score", "detection F1", "label agreement", "lenient F1"]
+    assert rows[1] == ["A vs B", "2", "0.400 [0.400, 0.400]", "0.800 [0.800, 0.800]", "0.500", "0.400"]
+    assert rows[-1] == ["mean over pairs", "", "0.600", "0.867", "0.667", "0.600"]
+    assert rep.to_markdown().splitlines()[1] == "| :--- | ---: | ---: | ---: | ---: | ---: |"
+    latex = rep.to_latex(label="tab:agreement")
+    assert "\\label{tab:agreement}" in latex and "95\\% CI in brackets" in latex and latex.count("\\midrule") == 2
+    text = rep.methods()
+    assert text.startswith(f"Agreement was computed with agreemint {am.__version__} on 2 items annotated by 3 "
+                           f"annotators, 1 of them finished by all.")
+    assert "the headline measure is pairwise exact-tuple F1" in text
+    assert text.endswith("The mean exact-tuple F1 over the 3 pairs of annotators is 0.600 (95% CI 0.600 to 0.600).")
+    names = am.Agreement({"ana_1": dict(enumerate("xyxyxyxy")), "B&C": dict(enumerate("xyxxxyyy"))}, bootstrap=0)
+    assert "ana\\_1 vs B\\&C & 8 & 0.500" in names.report().to_latex()
+    assert names.report().methods().endswith("The Cohen's kappa between ana_1 and B&C is 0.500.")
+
+
+def test_report_tables_print_zero_without_a_sign_and_refuse_unknown_measures():
+    ag = am.Agreement({"a|b": {1: "pos", 2: "pos", 3: "neu"}, "c": {1: "neg", 2: "neg", 3: "neu"}}, bootstrap=0)
+    rep = ag.report()
+    assert ag.pair("a|b", "c").gwet_ac1 < 0                                     # zero up to rounding error
+    assert rep.table(["gwet_ac1"])[1] == ["a|b vs c", "3", "0.000"]
+    assert "a\\textbar{}b vs c" in rep.to_latex()
+    with pytest.raises(am.errors.OptionError, match="unknown measure 'kappa'"):
+        rep.table(["kappa"])
+
+
+def test_methods_paragraph_with_braces_in_names():
+    ag = am.Agreement({"a{1}": dict(enumerate("xyxyxyxy")), "b{}": dict(enumerate("xyxxxyyy"))}, bootstrap=0)
+    assert ag.report().methods().endswith("The Cohen's kappa between a{1} and b{} is 0.500.")
+
+
+def test_methods_paragraph_names_the_rating():
+    data = {"A": {"s1": [("pizza", "great", "7.50#6.25")]}, "B": {"s1": [("pizza", "great", "7.00#6.25")]}}
+    text = am.Agreement(data, am.dimaste(), bootstrap=0).report().methods()
+    assert ("units identified by aspect and opinion, with the valence-arousal rating compared on units both "
+            "annotators marked.") in text
+
+
+def test_a_field_holding_a_list_is_an_annotation_error():
+    rows = [{"item": 1, "annotator": "a", "label": ["x", "y"]}, {"item": 1, "annotator": "b", "label": ["x"]}]
+    with pytest.raises(am.errors.AnnotationError, match="not one value; read a list of units with units="):
+        am.Agreement(am.read(rows, am.multilabel()), am.multilabel())
+    data = am.read(rows, am.multilabel(), units="label")
+    assert am.Agreement(data, am.multilabel(), bootstrap=0).score() == pytest.approx(2 / 3)
+
+
+def test_methods_paragraph_follows_the_resamples_of_the_report():
+    ag = am.Agreement({"A": dict(enumerate("xyxyxyxyxx")), "B": dict(enumerate("xyxxxyyyxx"))})
+    assert ag.report(bootstrap=200).bootstrap == 200
+    assert "(200 resamples" in ag.report(bootstrap=200).methods()
+    assert "Intervals" not in ag.report(bootstrap=0).methods()
+    with_50 = ag.report(bootstrap=0).methods(bootstrap=50)
+    assert "(50 resamples" in with_50 and "(95% CI" in with_50
 
 
 # ---------------------------------------------------------------------- regression against ACAT

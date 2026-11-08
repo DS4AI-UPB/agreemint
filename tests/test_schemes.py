@@ -157,3 +157,9 @@ def test_categories_set_the_scale_of_gwet_ac1():
     with pytest.raises(ValueError, match="categories need a label field"):
         am.ate(categories=["pizza"])
 
+
+def test_categories_are_numbers_on_a_numeric_scale():
+    assert am.labels(categories=["1", "2"]).categories == ("1", "2")
+    assert am.labels(level="interval", categories=["1", "2.5"]).categories == (1, 2.5)
+    assert am.labels(order=[1, 2, 3], categories=["1", "2", "3", "4"]).categories == (1, 2, 3, 4)
+

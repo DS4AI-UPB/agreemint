@@ -1,21 +1,25 @@
 """Collecting what was read into ``{annotator: {item: annotation}}`` (internal)."""
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Hashable, Mapping
 
 from .. import errors
 from ..utils import unique
 from .values import is_empty_unit
 
-__all__ = ["Collector", "MISSING_MODES"]
+__all__ = ["Collector", "MISSING_MODES", "DUPLICATE_MODES"]
 
 MISSING_MODES = ("empty", "skip")
+#: What to do with an annotator's second, different annotation of an item: merge the units, keep the first or
+#: the last annotation, or raise an error.
+DUPLICATE_MODES = ("merge", "first", "last", "error")
 
 
 class Collector:
     """Accumulates annotations by annotator and item, merging units of the same item."""
-    def __init__(self, missing: str):
+    def __init__(self, missing: str, duplicates: str = "merge"):
         self.missing = missing
+        self.duplicates = duplicates
         self.out: dict = {}
         self.merged = 0
         self.mismatches: list = []
@@ -34,11 +38,14 @@ class Collector:
                 return
             annotation = []
         if item in bucket and bucket[item] != annotation:
-            if isinstance(bucket[item], list) and isinstance(annotation, list):
+            if self.duplicates == "first":
+                return
+            if self.duplicates == "merge" and isinstance(bucket[item], list) and isinstance(annotation, list):
                 bucket[item].extend(annotation)
                 self.merged += 1
                 return
-            raise errors.item_labelled_twice(annotator, item, bucket[item], annotation)
+            if self.duplicates != "last":
+                raise errors.item_labelled_twice(annotator, item, bucket[item], annotation)
         bucket[item] = annotation
 
     def add_all(self, annotator, annotations: Mapping) -> None:
@@ -55,6 +62,13 @@ class Collector:
             bucket.setdefault(item, [])
 
 
+def _label(unit):
+    label = next(iter(unit.values())) if isinstance(unit, Mapping) else unit
+    if not isinstance(label, Hashable):
+        raise errors.single_label_expected(label)
+    return label
+
+
 def units_annotation(units, single: bool, extract, record):
     """The annotation built from a list of units (a single label for single-label schemes)."""
     if units is None:
@@ -62,7 +76,7 @@ def units_annotation(units, single: bool, extract, record):
     extracted = [u for u in (extract(u, record) for u in units) if not is_empty_unit(u)]
     if not single:
         return extracted
-    values = unique(next(iter(u.values())) if isinstance(u, Mapping) else u for u in extracted)
+    values = unique(_label(u) for u in extracted)
     if len(values) > 1:
         raise errors.several_labels(values)
     return values[0] if values else None

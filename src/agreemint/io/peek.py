@@ -4,15 +4,15 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 
+from .layouts import STANDOFF_FORMATS, source_format
 from .paths import is_xml
-from .records import format_of, frame_records, read_records
+from .records import frame_records, read_records
 
 __all__ = ["peek"]
 
 MAX_DEPTH = 8
 MAX_VALUE = 60
 SHOWN_REPEATS = 2
-STANDOFF_FORMATS = ("conll", "brat")
 
 
 def _show(v) -> str:
@@ -98,7 +98,7 @@ def peek(source, n: int = 1, *, format: str | None = None, record: str | None = 
         One line per path, for example ``label.0.0 = 0``; paths can be passed to `read` as they are.
     """
     if isinstance(source, (str, os.PathLike)):
-        fmt = format_of(os.fspath(source), format)
+        fmt = source_format(os.fspath(source), format)
         if fmt in STANDOFF_FORMATS:
             return f"{source}: {fmt} file; read it with am.read(path, scheme)"
     records = _records(source, format, record, sheet)

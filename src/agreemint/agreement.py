@@ -10,16 +10,34 @@ import numpy as np
 
 from . import coefficients as co
 from . import errors
-from .bootstrap import DEFAULT_CONFIDENCE, interval, item_samples, mean_samples
-from .compare import DEFAULT_SEED, MISSING, as_coded, compare, item_data, label_of, score_samples
+from .bootstrap import (CI_METHODS, DEFAULT_CONFIDENCE, Statistic, f1_statistic, interval, item_jackknife,
+                        item_samples, kappa_statistic, pair_mean_jackknife, pair_mean_samples)
+from .compare import (DEFAULT_SEED, INTERVAL_METRICS, INTERVALS, MISSING, annotation_distance, as_coded, compare,
+                      label_data, label_group, label_of, pair_statistic, score_samples)
 from .metrics import Metrics, Report, mean_over_pairs, passes
 from .schemes import ItemUnits, Scheme, resolve_scheme
-from .utils import NAN, check_choice, is_missing, nanmean, sorted_keys, sorted_values
+from .utils import NAN, check_choice, is_missing, is_number, nanmean, sorted_keys, sorted_values
 
 __all__ = ["Agreement", "Metrics", "Report"]
 
 DEFAULT_BOOTSTRAP = 1000
 F1_KINDS = ("detection", "exact", "lenient")
+#: Pairs of annotations of different items that `Agreement.distance_alpha` draws to estimate chance distance.
+EXPECTED_PAIRS = 20_000
+#: How `Agreement.mean_interval` treats the annotators: as fixed, or as a sample that is resampled too.
+ANNOTATOR_DESIGNS = ("fixed", "sampled")
+
+
+def _specific_agreement(per_item: list) -> float:
+    """Twice the units both annotators gave a label over the units each gave it."""
+    total = sum(n for _, n in per_item)
+    return 2.0 * sum(both for both, _ in per_item) / total if total else NAN
+
+
+def _resamples(bootstrap) -> int:
+    if bootstrap < 0:
+        raise errors.too_small("bootstrap", bootstrap, 0)
+    return int(bootstrap)
 
 
 def block_bounds(n: int, size: int) -> list[tuple[int, int]]:
@@ -67,6 +85,13 @@ class Agreement:
     min_overlap : float
         For lenient F1: the smallest overlap, as intersection over union of the two spans, for spans to
         match. 0 (default) accepts any overlap.
+    intervals : {"headline", "all"}
+        Which pairwise measures get intervals: the headline ones (default; the score, detection F1 and,
+        when exact-tuple F1 is the headline, kappa) or every measure the bootstrap can recompute (label
+        agreement and label kappa on matched units, lenient and per-field F1, weighted kappa, alpha, ...).
+    ci_method : {"percentile", "bca"}
+        Percentile intervals (default) or bias-corrected and accelerated intervals (Efron 1987), which
+        correct for the bias and skewness of the bootstrap distribution, for example near 0 or 1.
 
     Examples
     --------
@@ -77,22 +102,28 @@ class Agreement:
 
     def __init__(self, data, scheme: Scheme | str | None = None, *, degenerate: str = "nan",
                  bootstrap: int = DEFAULT_BOOTSTRAP, seed: int = DEFAULT_SEED,
-                 confidence: float = DEFAULT_CONFIDENCE, min_overlap: float = 0.0):
+                 confidence: float = DEFAULT_CONFIDENCE, min_overlap: float = 0.0, intervals: str = "headline",
+                 ci_method: str = "percentile"):
         co.validate_degenerate(degenerate)
         if not 0.0 < confidence < 1.0:
             raise errors.out_of_range("confidence", confidence, "(0, 1)")
         if not 0.0 <= min_overlap <= 1.0:
             raise errors.out_of_range("min_overlap", min_overlap, "[0, 1]")
+        check_choice("intervals", intervals, INTERVALS)
+        check_choice("ci_method", ci_method, CI_METHODS)
         self.scheme = resolve_scheme(scheme)
         self.degenerate = degenerate
-        self.bootstrap = int(bootstrap)
+        self.bootstrap = _resamples(bootstrap)
         self.seed = seed
         self.confidence = float(confidence)
         self.min_overlap = float(min_overlap)
+        self.intervals = intervals
+        self.ci_method = ci_method
         self._cache: dict = {}
         self._rows: dict[Hashable, dict[Hashable, list[dict]]] = {}
         for annotator, item, annotation in self._triples(data):
             self._add(annotator, item, annotation)
+        self._check_scale()
         self.span_modes = self._decide_span_modes()
         self._units: dict[Hashable, dict[Hashable, ItemUnits]] = {
             annotator: {item: self.scheme.units(rows, self.span_modes) for item, rows in items.items()}
@@ -100,6 +131,7 @@ class Agreement:
         self._warn_merged_mentions()
         self._warn_outside_universe()
         self._warn_off_scale()
+        self._warn_item_ids()
         self._warn_no_shared_items()
 
     def _warn_outside_universe(self) -> None:
@@ -115,19 +147,49 @@ class Agreement:
                           f"compared like the others, but check them for typos or a missing entry in the "
                           f"universe.", UserWarning, stacklevel=3)
 
-    def _warn_off_scale(self) -> None:
-        order = self.scheme.order
-        if order is None or self.scheme.label is None:
+    # Without an order, an ordinal, interval or ratio scale is the scale of the labels' numbers.
+    def _check_scale(self) -> None:
+        scheme = self.scheme
+        if scheme.level == "nominal" or scheme.order is not None:
             return
-        on_scale = set(order)
-        label = self.scheme.label
-        off = {r.get(label) for items in self._rows.values() for rows in items.values() for r in rows
-               if r.get(label) is not None and r.get(label) not in on_scale}
+        off = {r.get(scheme.label) for items in self._rows.values() for rows in items.values() for r in rows
+               if r.get(scheme.label) is not None and not is_number(r.get(scheme.label))}
         if off:
-            shown = ", ".join(sorted(map(repr, off))[:5]) + (", ..." if len(off) > 5 else "")
-            warnings.warn(f"{len(off)} label(s) are not on the ordered scale ({shown}); units with them are left out "
-                          f"of weighted kappa and ordinal alpha. Check them for typos or add them to `order`.",
+            raise errors.labels_off_the_scale(scheme.level, off)
+
+    def _warn_off_scale(self) -> None:
+        scheme = self.scheme
+        if scheme.level == "nominal" or scheme.label is None:
+            return
+        label = scheme.label
+        if scheme.order is not None:
+            on_scale = set(scheme.order)
+            off = {r.get(label) for items in self._rows.values() for rows in items.values() for r in rows
+                   if r.get(label) is not None and r.get(label) not in on_scale}
+            if off:
+                shown = ", ".join(sorted(map(repr, off))[:5]) + (", ..." if len(off) > 5 else "")
+                warnings.warn(f"{len(off)} label(s) are not on the ordered scale ({shown}); units with them are left "
+                              f"out of weighted kappa and ordinal alpha. Check them for typos or add them to `order`.",
+                              UserWarning, stacklevel=3)
+        joined = sum(len(unit.classes) > 1 for items in self._units.values() for units in items.values()
+                     for unit in units.units.values())
+        if joined:
+            left_out = ("not on the ordered scale; weighted kappa and ordinal alpha leave them out"
+                        if scheme.level == "ordinal" else f"not a number; {scheme.level} alpha leaves them out")
+            warnings.warn(f"{joined} unit(s) have two or more labels, a combined label that is {left_out}.",
                           UserWarning, stacklevel=3)
+
+    def _warn_item_ids(self) -> None:
+        written: dict = {}
+        for name, items in self._units.items():
+            for item in items:
+                written.setdefault(" ".join(str(item).split()).casefold(), {}).setdefault(item, name)
+        clashes = [ids for ids in written.values() if len(set(ids.values())) > 1]
+        if clashes:
+            shown = " and ".join(f"{item!r} ({name})" for item, name in list(clashes[0].items())[:2])
+            warnings.warn(f"{len(clashes)} item id(s) are written differently by different annotators, such as "
+                          f"{shown}; they count as different items, so make them identical", UserWarning,
+                          stacklevel=3)
 
     def _warn_no_shared_items(self) -> None:
         names = list(self._units)
@@ -223,7 +285,7 @@ class Agreement:
     @classmethod
     def read(cls, source, scheme=None, *, degenerate: str = "nan", bootstrap: int = DEFAULT_BOOTSTRAP,
              seed: int = DEFAULT_SEED, confidence: float = DEFAULT_CONFIDENCE, min_overlap: float = 0.0,
-             **layout):
+             intervals: str = "headline", ci_method: str = "percentile", **layout):
         """
         Read annotation files and build an `Agreement` in one step.
 
@@ -236,7 +298,7 @@ class Agreement:
             The file or files to read.
         scheme : Scheme or str, optional
             The annotation scheme.
-        degenerate, bootstrap, seed, confidence, min_overlap
+        degenerate, bootstrap, seed, confidence, min_overlap, intervals, ci_method
             As in `Agreement`.
         **layout
             Layout arguments of `agreemint.read` (``item``, ``annotator``, ``fields``, ``units``,
@@ -249,7 +311,7 @@ class Agreement:
         from .io import read
         scheme = resolve_scheme(scheme)
         return cls(read(source, scheme, **layout), scheme, degenerate=degenerate, bootstrap=bootstrap, seed=seed,
-                   confidence=confidence, min_overlap=min_overlap)
+                   confidence=confidence, min_overlap=min_overlap, intervals=intervals, ci_method=ci_method)
 
     @property
     def annotators(self) -> list:
@@ -290,7 +352,8 @@ class Agreement:
             return self._cache[key]
         res = compare(self._pairs(a, b, items), self.scheme, degenerate=self.degenerate,
                       bootstrap=bootstrap, seed=self.seed, span_modes=self.span_modes,
-                      confidence=self.confidence, min_overlap=self.min_overlap)
+                      confidence=self.confidence, min_overlap=self.min_overlap, intervals=self.intervals,
+                      ci_method=self.ci_method)
         if items is None:
             self._cache[key] = res
         return res
@@ -318,9 +381,11 @@ class Agreement:
             ``macro_f1`` and ``item_agreement``; for structured schemes also ``detection_f1``,
             ``exact_f1``, ``label_agreement_matched``, ``label_kappa_matched``, ``lenient_f1`` (span
             schemes) and ``element_f1`` (one F1 per field). With bootstrap, ``score_ci`` and
-            ``detection_f1_ci`` hold percentile intervals (and ``cohen_kappa_ci`` when the headline is
-            exact-tuple F1), ``*_ci_undefined`` the number of resamples left out because the statistic
-            was undefined, and ``ci_level`` the confidence level when it is not 0.95.
+            ``detection_f1_ci`` hold intervals (and ``cohen_kappa_ci`` when the headline is exact-tuple
+            F1; with ``intervals="all"``, every measure the bootstrap can recompute has its ``*_ci``),
+            ``*_ci_undefined`` the number of resamples left out because the statistic was undefined,
+            ``ci_level`` the confidence level when it is not 0.95 and ``ci_method`` the method when it is
+            not the percentile interval.
 
         Examples
         --------
@@ -348,7 +413,7 @@ class Agreement:
         return {(a, b): self.pair(a, b, bootstrap=bootstrap) for a, b in combinations(self.annotators, 2)}
 
     def _rounds(self, bootstrap: int | None) -> int:
-        return self.bootstrap if bootstrap is None else bootstrap
+        return self.bootstrap if bootstrap is None else _resamples(bootstrap)
 
     def _scalar(self, key, a=None, b=None, sub=None) -> float:
         pairs = self._annotator_pairs(a, b)
@@ -366,8 +431,9 @@ class Agreement:
 
     def score(self, a=None, b=None) -> float:
         """
-        The headline score: Cohen's kappa for single-label schemes and schemes with a universe;
-        otherwise exact-tuple F1, or detection F1 for presence schemes (see `Scheme.headline`).
+        The headline score: Cohen's kappa for single-label schemes and schemes with a universe (quadratic
+        weighted kappa for ordinal labels); otherwise exact-tuple F1, or detection F1 for presence schemes (see
+        `Scheme.headline`).
 
         Parameters
         ----------
@@ -514,6 +580,9 @@ class Agreement:
                 # Ordinal alpha needs every label on the scale; a label off it (such as "a|b") is a missing value.
                 on_scale = set(order)
                 values = [[v for v in u if v in on_scale] for u in values]
+            elif level == self.scheme.level:
+                # Without an order the scale is the labels' numbers, and a combined label such as "3|4" is none of them.
+                values = [[v for v in u if is_number(v)] for u in values]
         else:
             values = [as_coded(u) for u in values]
         return co.krippendorff_alpha(values, level=level, order=self.scheme.order, degenerate=self.degenerate)
@@ -576,16 +645,23 @@ class Agreement:
         rounds = self._rounds(bootstrap)
         if rounds and len(per_item) >= 2:
             samples = item_samples(per_item, statistic, rounds, self.seed)
-            metrics[f"{name}_ci"], undefined = interval(samples, self.confidence)
+            jackknife = item_jackknife(per_item, statistic) if self.ci_method == "bca" else None
+            metrics[f"{name}_ci"], undefined = interval(samples, self.confidence, method=self.ci_method,
+                                                        estimate=metrics[name], jackknife=jackknife)
             if undefined:
                 metrics[f"{name}_ci_undefined"] = undefined
-            if self.confidence != DEFAULT_CONFIDENCE:
-                metrics["ci_level"] = self.confidence
+            self._describe_intervals(metrics)
         return metrics
+
+    def _describe_intervals(self, metrics: Metrics) -> None:
+        if self.confidence != DEFAULT_CONFIDENCE:
+            metrics["ci_level"] = self.confidence
+        if self.ci_method != "percentile":
+            metrics["ci_method"] = self.ci_method
 
     def alpha_interval(self, level: str | None = None, *, bootstrap: int | None = None) -> Metrics:
         """
-        Krippendorff's alpha over all annotators with a percentile bootstrap interval.
+        Krippendorff's alpha over all annotators with a bootstrap interval (see ``ci_method`` in `Agreement`).
 
         Items are resampled with replacement, keeping all units of an item together.
 
@@ -647,7 +723,7 @@ class Agreement:
 
     def fleiss_interval(self, *, bootstrap: int | None = None) -> Metrics:
         """
-        Fleiss' kappa over the items every annotator finished, with a percentile bootstrap interval.
+        Fleiss' kappa over the items every annotator finished, with a bootstrap interval (see ``ci_method``).
 
         Parameters
         ----------
@@ -661,30 +737,121 @@ class Agreement:
         """
         return self._overall_interval("fleiss_kappa", self._finished_by_all(), self._fleiss_of, bootstrap)
 
-    def mean_interval(self, metric: str = "score", *, bootstrap: int | None = None) -> Metrics:
+    def distance_alpha(self, distance: str = "exact", *, expected_pairs: int = EXPECTED_PAIRS,
+                       bootstrap: int | None = None) -> Metrics:
         """
-        The mean of a pairwise measure over all pairs of annotators, with a percentile bootstrap interval.
+        Krippendorff's alpha with a distance between whole annotations (Braylan, Alonso and Lease 2022).
 
-        Each resample draws the items once and applies the same draw to every pair, so pairs that share
-        items are resampled together and the dependence between them is kept. As for the other intervals,
-        the annotators are fixed. Pairs on which the measure is undefined are left out of the mean, in the
-        estimate and in each resample. The mean is the one `report` gives; when the annotators of an item
-        are interchangeable (crowd workers, for instance), it is the quantity of interest rather than the
-        score of any one pair.
+        The distance between two annotations is one minus their F1, so annotations that share most of their
+        units are close rather than simply different: alpha gives partial credit. Alpha is ``1 - D_o / D_e``,
+        where ``D_o`` is the mean distance between the annotations of the same item, over every pair of
+        annotators who finished it, and ``D_e``, the distance expected by chance, is the mean distance between
+        annotations of different items. Two empty annotations are at distance 0.
 
         Parameters
         ----------
-        metric : {"score", "detection_f1", "exact_f1", "cohen_kappa"}
-            The pairwise measure; ``"score"`` is the headline (see `Scheme.headline`). ``"cohen_kappa"`` is
-            kappa on the union of units, or on the labels for single-label schemes.
+        distance : {"exact", "lenient", "detection"}
+            One minus exact-tuple F1 (default), lenient F1 or detection F1.
+        expected_pairs : int
+            Pairs of annotations of different items drawn, with a fixed seed, to estimate ``D_e``; all of them
+            are used when there are fewer.
         bootstrap : int, optional
-            Number of item resamples; defaults to the value given to `Agreement`. 0 gives the mean only.
+            Item resamples for the interval; defaults to the value given to `Agreement`.
+
+        Returns
+        -------
+        Metrics
+            ``distance_alpha``, ``observed_distance`` (``D_o``), ``expected_distance`` (``D_e``), ``n_items``
+            and, with bootstrap, ``distance_alpha_ci``.
+        """
+        check_choice("distance", distance, F1_KINDS)
+        if expected_pairs < 1:
+            raise errors.too_small("expected_pairs", expected_pairs, 1)
+        items = [i for i in self.items if sum(i in self._units[a] for a in self.annotators) >= 2]
+        annotations = [[self._units[a][i] for a in self.annotators if i in self._units[a]] for i in items]
+
+        def measure(x, y):
+            return annotation_distance(x, y, self.scheme, distance, span_modes=self.span_modes,
+                                       min_overlap=self.min_overlap)
+
+        within = [[measure(x, y) for x, y in combinations(units, 2)] for units in annotations]
+        within_sum, within_n = np.array([sum(d) for d in within]), np.array([float(len(d)) for d in within])
+        first, second = self._between_items(annotations, expected_pairs)
+        between = np.array([measure(annotations[i][x], annotations[j][y]) for (i, x), (j, y) in zip(first, second)])
+        first_item = np.array([i for i, _ in first], dtype=int)
+        second_item = np.array([j for j, _ in second], dtype=int)
+
+        def compute(counts):
+            weights = counts[:, first_item] * counts[:, second_item]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                observed = (counts @ within_sum) / (counts @ within_n)
+                expected = (weights @ between) / weights.sum(axis=1)
+                alpha = 1.0 - observed / expected
+            fill = np.where(observed == 0, 1.0, np.nan) if self.degenerate == "one" else np.nan
+            return np.where(expected > 0, alpha, fill)
+
+        statistic = Statistic(len(items), compute)
+        observed = float(within_sum.sum() / within_n.sum()) if within_n.sum() else NAN
+        expected = float(between.mean()) if len(between) else NAN
+        metrics = Metrics(distance_alpha=float(statistic.values(np.ones((1, len(items))))[0]) if items else NAN,
+                          observed_distance=observed, expected_distance=expected, n_items=len(items))
+        rounds = self._rounds(bootstrap)
+        if rounds and len(items) >= 2 and len(between):
+            self._add_interval(metrics, "distance_alpha", statistic, rounds)
+            self._describe_intervals(metrics)
+        return metrics
+
+    def _between_items(self, annotations: list, wanted: int) -> tuple[list, list]:
+        """Pairs of annotations of different items: all of them, or ``wanted`` drawn with a fixed seed."""
+        flat = [(i, k) for i, units in enumerate(annotations) for k in range(len(units))]
+        total = (len(flat) ** 2 - sum(len(units) ** 2 for units in annotations)) // 2
+        if total <= wanted:
+            pairs = [(x, y) for n, x in enumerate(flat) for y in flat[n + 1:] if x[0] != y[0]]
+        else:
+            rng = np.random.default_rng([self.seed, 2])
+            pairs = []
+            while len(pairs) < wanted:
+                drawn = rng.integers(0, len(flat), size=(2 * (wanted - len(pairs)), 2))
+                pairs += [(flat[a], flat[b]) for a, b in drawn if flat[a][0] != flat[b][0]]
+            pairs = pairs[:wanted]
+        return [x for x, _ in pairs], [y for _, y in pairs]
+
+    def mean_interval(self, metric: str = "score", *, bootstrap: int | None = None,
+                      annotators: str = "fixed") -> Metrics:
+        """
+        The mean of a pairwise measure over all pairs of annotators, with a bootstrap interval.
+
+        Each resample draws the items once and applies the same draw to every pair, so pairs that share
+        items are resampled together and the dependence between them is kept. Pairs on which the measure is
+        undefined are left out of the mean, in the estimate and in each resample. The mean is the one
+        `report` gives; when the annotators of an item are interchangeable (crowd workers, for instance), it
+        is the quantity of interest rather than the score of any one pair.
+
+        Parameters
+        ----------
+        metric : str
+            The pairwise measure: ``"score"`` (the headline, see `Scheme.headline`) or any measure the
+            bootstrap can recompute: ``"detection_f1"``, ``"exact_f1"``, ``"lenient_f1"``, ``"element_f1"``
+            (one value per field), ``"cohen_kappa"`` (kappa on the union of units, or on the labels for
+            single-label schemes), ``"weighted_kappa_quadratic"``, ``"label_agreement_matched"``,
+            ``"label_kappa_matched"``, ... (see `agreemint.compare.INTERVAL_METRICS`).
+        bootstrap : int, optional
+            Number of resamples; defaults to the value given to `Agreement`. 0 gives the mean only.
+        annotators : {"fixed", "sampled"}
+            ``"fixed"`` (default) resamples the items only, so the interval is about these annotators.
+            ``"sampled"`` also resamples the annotators, as a sample from the people who could have
+            annotated, so the interval includes the variation between annotators; each resample then draws
+            the annotators with replacement and leaves out pairs of an annotator with itself. This needs three
+            annotators or more: with two, a resample that draws one annotator twice is undefined. Only with
+            percentile intervals.
 
         Returns
         -------
         Metrics
             ``<metric>`` (the mean over pairs), ``<metric>_ci``, ``<metric>_ci_undefined`` if any resample
-            was undefined, ``n_pairs``, and ``score_metric`` when the metric is the headline.
+            was undefined, ``n_pairs``, ``score_metric`` when the metric is the headline, and
+            ``ci_annotators`` when the annotators were resampled. For ``"element_f1"``, the mean and the
+            interval are dicts with one entry per field.
 
         Examples
         --------
@@ -697,14 +864,19 @@ class Agreement:
         >>> m.score_ci[0] <= m.score <= m.score_ci[1]
         True
         """
-        check_choice("metric", metric, ("score", "detection_f1", "exact_f1", "cohen_kappa"))
+        check_choice("metric", metric, ("score",) + INTERVAL_METRICS)
+        check_choice("annotators", annotators, ANNOTATOR_DESIGNS)
+        if annotators == "sampled" and self.ci_method == "bca":
+            raise errors.bca_with_sampled_annotators()
+        if annotators == "sampled" and len(self.annotators) < 3:
+            raise errors.too_few_to_sample()
         key = self.scheme.headline if metric == "score" else metric
-        pairs = [(a, b) for a, b in combinations(self.annotators, 2) if self._pair_items(a, b)]
-        if not pairs:
-            raise errors.too_few_annotators()
+        pairs = self._shared_pairs()
         if key not in self._metrics(*pairs[0]):
             raise errors.metric_not_applicable(metric, self.scheme.name)
-        metrics = Metrics({metric: self._scalar(metric)})
+        fields = self.scheme.compared_fields if metric == "element_f1" else [None]
+        means = {f: self._scalar(key, sub=f) for f in fields}
+        metrics = Metrics({metric: means if metric == "element_f1" else means[None]})
         if metric == "score":
             metrics["score_metric"] = key
         metrics["n_pairs"] = len(pairs)
@@ -712,19 +884,44 @@ class Agreement:
         items = [i for i in self.items if sum(i in self._units[a] for a in self.annotators) >= 2]
         rounds = self._rounds(bootstrap)
         if rounds and len(items) >= 2:
-            position = {item: k for k, item in enumerate(items)}
-            parts = []
-            for a, b in pairs:
-                shared = self._pair_items(a, b)
-                kind, per_item = item_data(self._pairs(a, b, shared), self.scheme, key, span_modes=self.span_modes)
-                parts.append((kind, [position[i] for i in shared], per_item))
-            samples = mean_samples(parts, len(items), rounds, self.seed, self.degenerate)
-            metrics[f"{metric}_ci"], undefined = interval(samples, self.confidence)
-            if undefined:
-                metrics[f"{metric}_ci_undefined"] = undefined
-            if self.confidence != DEFAULT_CONFIDENCE:
-                metrics["ci_level"] = self.confidence
+            index = {name: k for k, name in enumerate(self.annotators)}
+            design = (len(index), [(index[a], index[b]) for a, b in pairs]) if annotators == "sampled" else None
+            cis, undefined = {}, {}
+            for f in fields:
+                parts = self._mean_parts(pairs, items, key, f)
+                samples = pair_mean_samples(parts, len(items), rounds, self.seed, annotators=design)
+                jackknife = pair_mean_jackknife(parts, len(items)) if self.ci_method == "bca" else None
+                cis[f], undefined[f] = interval(samples, self.confidence, method=self.ci_method, estimate=means[f],
+                                                jackknife=jackknife)
+            if metric == "element_f1":
+                metrics[f"{metric}_ci"] = cis
+                if any(undefined.values()):
+                    metrics[f"{metric}_ci_undefined"] = {f: n for f, n in undefined.items() if n}
+            else:
+                metrics[f"{metric}_ci"] = cis[None]
+                if undefined[None]:
+                    metrics[f"{metric}_ci_undefined"] = undefined[None]
+            self._describe_intervals(metrics)
+            if annotators == "sampled":
+                metrics["ci_annotators"] = annotators
         return metrics
+
+    def _shared_pairs(self) -> list[tuple]:
+        """The pairs of annotators that share items; an error when there are none."""
+        pairs = [(a, b) for a, b in combinations(self.annotators, 2) if self._pair_items(a, b)]
+        if not pairs:
+            raise errors.no_shared_items() if len(self.annotators) >= 2 else errors.too_few_annotators()
+        return pairs
+
+    def _mean_parts(self, pairs: list, items: list, key: str, field: str | None) -> list:
+        position = {item: k for k, item in enumerate(items)}
+        parts = []
+        for a, b in pairs:
+            shared = self._pair_items(a, b)
+            statistic = pair_statistic(self._pairs(a, b, shared), self.scheme, key, degenerate=self.degenerate,
+                                       span_modes=self.span_modes, min_overlap=self.min_overlap, field=field)
+            parts.append((statistic, [position[i] for i in shared]))
+        return parts
 
     def against(self, reference, *, block_size: int | None = None, threshold: float | None = None,
                 bootstrap: int | None = None) -> dict[Hashable, Metrics]:
@@ -751,8 +948,11 @@ class Agreement:
             ``{annotator: Metrics}``, with ``blocks`` (a list of `Metrics` with their item ``range``) when
             ``block_size`` is given. With two blocks or more, ``block_change`` is the score of the last block
             minus that of the first and, with bootstrap, ``block_change_ci`` its percentile interval (each of
-            the two blocks resampled on its own).
+            the two blocks resampled on its own; ``block_change_ci_method`` says so when the other intervals are
+            BCa).
         """
+        if block_size is not None and block_size < 1:
+            raise errors.too_small("block_size", block_size, 1)
         rounds = self._rounds(bootstrap)
         return {name: self._against_one(reference, name, rounds, block_size, threshold)
                 for name in self.annotators if name != reference}
@@ -782,6 +982,8 @@ class Agreement:
             out["block_change_ci"], undefined = interval(samples[1] - samples[0], self.confidence)
             if undefined:
                 out["block_change_ci_undefined"] = undefined
+            if self.ci_method != "percentile":
+                out["block_change_ci_method"] = "percentile"
         return out
 
     def _blocks(self, reference, name, items, block_size, threshold) -> list[Metrics]:
@@ -855,6 +1057,119 @@ class Agreement:
                     seq_b.append(label_of(units_y, i))
         return co.confusion_matrix(seq_a, seq_b, self._label_order(set(seq_a) | set(seq_b)))
 
+    def per_label(self, a=None, b=None, *, bootstrap: int | None = None) -> dict[Hashable, Metrics]:
+        """
+        Agreement on each label.
+
+        For every label, the specific agreement: twice the units both annotators gave the label over the units
+        each gave it, which is exact-tuple F1 restricted to one label (positive specific agreement for one label
+        per item). Where kappa has true negatives (one label per item, or a universe), also the kappa of the
+        label against all the others. Relation labels are grouped by relation type.
+
+        Parameters
+        ----------
+        a, b : hashable, optional
+            Two annotators, or neither for the mean over pairs; pairs that never used a label are left out of
+            its mean.
+        bootstrap : int, optional
+            Number of item resamples for the intervals; defaults to the value given to `Agreement`.
+
+        Returns
+        -------
+        dict
+            ``{label: Metrics}`` with ``specific_agreement``, ``kappa`` (where it applies), their ``*_ci``
+            intervals, and the support: ``units_a`` and ``units_b`` for a pair, or ``units`` (the units all
+            annotators gave the label) and ``n_pairs`` for the mean over pairs.
+
+        Examples
+        --------
+        >>> ag = Agreement({"a": {1: "x", 2: "y", 3: "x", 4: "y"}, "b": {1: "x", 2: "y", 3: "y", 4: "y"}})
+        >>> {label: round(m.specific_agreement, 3) for label, m in ag.per_label("a", "b", bootstrap=0).items()}
+        {'x': 0.667, 'y': 0.8}
+        """
+        if self.scheme.presence:
+            raise errors.metric_not_applicable("per_label", self.scheme.name)
+        rounds = self._rounds(bootstrap)
+        if a is not None or b is not None:
+            self._annotator_pairs(a, b)
+            return self._pair_labels(a, b, rounds)
+        return self._labels_over_pairs(rounds)
+
+    def _pair_labels(self, a, b, rounds: int) -> dict[Hashable, Metrics]:
+        out = {}
+        for label, (counts, flags) in label_data(self._pairs(a, b), self.scheme).items():
+            per_item = [(both, x + y) for both, x, y in counts]
+            metrics = Metrics(specific_agreement=_specific_agreement(per_item))
+            if flags is not None:
+                metrics["kappa"] = self._flag_kappa(flags)
+            metrics["units_a"], metrics["units_b"] = sum(x for _, x, _ in counts), sum(y for *_, y in counts)
+            if rounds and len(counts) >= 2:
+                self._add_interval(metrics, "specific_agreement", f1_statistic(per_item), rounds)
+                if flags is not None:
+                    self._add_interval(metrics, "kappa", kappa_statistic(flags, self.degenerate), rounds)
+                self._describe_intervals(metrics)
+            out[label] = metrics
+        return out
+
+    def _labels_over_pairs(self, rounds: int) -> dict[Hashable, Metrics]:
+        pairs = self._shared_pairs()
+        items = [i for i in self.items if sum(i in self._units[x] for x in self.annotators) >= 2]
+        position = {item: k for k, item in enumerate(items)}
+        per_pair = [([position[i] for i in self._pair_items(a, b)], label_data(self._pairs(a, b), self.scheme))
+                    for a, b in pairs]
+        support = self._label_support()
+        out = {}
+        for label in sorted_values(support):
+            used = [(positions, data[label]) for positions, data in per_pair if label in data]
+            per_items = [[(both, x + y) for both, x, y in counts] for _, (counts, _) in used]
+            metrics = Metrics(specific_agreement=nanmean(_specific_agreement(p) for p in per_items))
+            with_kappa = self.scheme.single or self.scheme.closed
+            if with_kappa:
+                metrics["kappa"] = nanmean(self._flag_kappa(flags) for _, (_, flags) in used)
+            metrics["units"], metrics["n_pairs"] = support[label], len(used)
+            if rounds and len(items) >= 2 and used:
+                parts = [(f1_statistic(p), positions) for p, (positions, _) in zip(per_items, used)]
+                self._add_mean_interval(metrics, "specific_agreement", parts, len(items), rounds)
+                if with_kappa:
+                    parts = [(kappa_statistic(flags, self.degenerate), positions) for positions, (_, flags) in used]
+                    self._add_mean_interval(metrics, "kappa", parts, len(items), rounds)
+                self._describe_intervals(metrics)
+            out[label] = metrics
+        return out
+
+    def _label_support(self) -> dict:
+        group = label_group(self.scheme)
+        support: dict = {}
+        for items in self._units.values():
+            for units in items.values():
+                for _, label in units.tuples:
+                    support[group(label)] = support.get(group(label), 0) + 1
+        return support
+
+    def _flag_kappa(self, flags: list) -> float:
+        a = [x for item in flags for x, _ in item]
+        b = [y for item in flags for _, y in item]
+        return co.cohen_kappa(a, b, degenerate=self.degenerate) if a else NAN
+
+    def _add_interval(self, metrics: Metrics, key: str, statistic, rounds: int) -> None:
+        if statistic is None:
+            samples, jackknife = np.full(rounds, NAN), None
+        else:
+            samples = statistic.samples(rounds, self.seed)
+            jackknife = statistic.jackknife() if self.ci_method == "bca" else None
+        metrics[f"{key}_ci"], undefined = interval(samples, self.confidence, method=self.ci_method,
+                                                   estimate=metrics[key], jackknife=jackknife)
+        if undefined:
+            metrics[f"{key}_ci_undefined"] = undefined
+
+    def _add_mean_interval(self, metrics: Metrics, key: str, parts: list, n_items: int, rounds: int) -> None:
+        samples = pair_mean_samples(parts, n_items, rounds, self.seed)
+        jackknife = pair_mean_jackknife(parts, n_items) if self.ci_method == "bca" else None
+        metrics[f"{key}_ci"], undefined = interval(samples, self.confidence, method=self.ci_method,
+                                                   estimate=metrics[key], jackknife=jackknife)
+        if undefined:
+            metrics[f"{key}_ci_undefined"] = undefined
+
     def _label_order(self, used: set) -> list:
         labels = sorted_values(used)
         order = self.scheme.order
@@ -887,7 +1202,7 @@ class Agreement:
         rounds = self._rounds(bootstrap)
         pairs = {(a, b): self.pair(a, b, bootstrap=rounds) for a, b in combinations(self.annotators, 2)
                  if self._pair_items(a, b)}
-        return Report(self, pairs, Metrics(mean_over_pairs(pairs)), self._dataset_metrics())
+        return Report(self, pairs, Metrics(mean_over_pairs(pairs)), self._dataset_metrics(), bootstrap=rounds)
 
     def _dataset_metrics(self) -> Metrics:
         # Open presence tasks have no labels and no true negatives, so alpha and Fleiss' kappa do not apply.
