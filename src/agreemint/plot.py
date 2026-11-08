@@ -184,8 +184,14 @@ def confusion(ag, a=None, b=None, *, matched: bool = False, normalize: bool = Fa
 
 def _element_values(ag, a, b) -> dict:
     values = {}
-    if len(ag.scheme.fields) > 1 and not ag.scheme.single:
-        values.update({f"{f} (element F1)": v for f, v in ag.element_f1(a, b).items()})
+    if not ag.scheme.single:
+        for method, name in ((ag.value_set_f1, "value-set F1"), (ag.conditional_agreement, "conditional")):
+            try:
+                found = method(a, b)
+            except ValueError:
+                continue
+            values.update({f"{f} ({name})": v.conditional_agreement if isinstance(v, dict) else v
+                           for f, v in found.items()})
     for label, key in ELEMENT_METRICS:
         try:
             values[label] = ag._scalar(key, a, b)
@@ -196,8 +202,9 @@ def _element_values(ag, a, b) -> dict:
 
 def elements(ag, a=None, b=None, *, ax=None, colors=None, save=None):
     """
-    Bar chart of agreement by field and by stage: element F1 of each field, detection F1, label
-    agreement on matched units, exact-tuple F1 and lenient F1.
+    Bar chart of agreement by field and by stage: value-set F1 of each identity field, conditional agreement of each
+    field (on the units matched on all the other fields), detection F1, label agreement on matched units,
+    exact-tuple F1 and lenient F1.
 
     Parameters
     ----------

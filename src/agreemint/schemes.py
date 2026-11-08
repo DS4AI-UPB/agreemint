@@ -9,14 +9,15 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Hashable, Iterable, Mapping, Sequence
+import unicodedata
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from . import errors
 from .coefficients import LEVELS
 from .spans import NULL_STRINGS, Span, to_span
-from .units import PRESENT, UNLABELED, ItemUnits, Unit, UnitsBuilder
-from .utils import as_flag, check_choice, fold_case, is_number
+from .units import ARGUMENT, PRESENT, UNLABELED, ItemUnits, Unit, UnitsBuilder
+from .utils import as_flag, check_choice, fold_case, is_number, squash_spaces
 
 __all__ = [
     "Span", "Scheme", "Unit", "ItemUnits",
@@ -26,6 +27,10 @@ __all__ = [
 ]
 
 SPAN_KEYS = ("auto", "offsets", "text")
+#: The built-in normalisers of span text, applied in the order given (see `Scheme`).
+NORMALIZERS = ("whitespace", "case", "punctuation", "articles")
+#: The leading articles the "articles" normaliser removes, by default.
+ARTICLES = ("a", "an", "the")
 #: Separators between the dimensions of a rating written as text, as in DimABSA's "7.50#6.25".
 RATING_SEPARATORS = re.compile(r"[#;\s]+")
 
@@ -42,6 +47,26 @@ def _as_number(v):
     if math.isinf(number):
         return v  # kept as text, so that a scale of numbers reports it
     return int(number) if number.is_integer() else number
+
+
+def _without_punctuation(text: str) -> str:
+    # Punctuation characters are removed (as in the answer normalisation of SQuAD), and whitespace collapsed.
+    return squash_spaces("".join(c for c in text if not unicodedata.category(c).startswith("P")))
+
+
+def _without_article(text: str, scheme) -> str:
+    words = text.split()
+    if len(words) > 1 and words[0].lower() in scheme.articles:
+        return " ".join(words[1:])
+    return text
+
+
+_NORMALIZE: dict[str, Callable] = {
+    "whitespace": lambda text, scheme: squash_spaces(text),
+    "case": lambda text, scheme: text.lower(),
+    "punctuation": lambda text, scheme: _without_punctuation(text),
+    "articles": _without_article,
+}
 
 
 @dataclass(frozen=True)
@@ -63,8 +88,12 @@ class Scheme:
     universe : every possible identity, for closed-set tasks (gives kappa true negatives).
     symmetric : two groups of fields, e.g. ``(("head", "head_type"), ("tail", "tail_type"))``, for
         relations: a unit is the *unordered* pair of arguments and the label records the direction.
-    undirected_labels : labels whose direction is not recorded (e.g. "other").
-    directed : record the direction of symmetric units in their label (default True).
+    undirected_labels : relation types without a direction, such as "other" or "sibling_of": their arguments are
+        put in a canonical order, so that (X, Y) and (Y, X) are the same relation.
+    directed : record the direction of symmetric units in their label (default True); False makes every type
+        undirected.
+    inverses : ``{type: inverse}`` for pairs of relation types that say the same thing in opposite directions, such
+        as ``{"has_part": "part_of"}``: (X, has_part, Y) is read as (Y, part_of, X) before anything is compared.
     case_sensitive : compare strings as given (default: case- and whitespace-insensitive).
     span_key : "offsets", "text" or "auto" (offsets if every span has them, else text).
     single : one label per item (classification); annotations are bare labels.
@@ -82,6 +111,18 @@ class Scheme:
     rating_dims : names of the rating's dimensions, e.g. ``("valence", "arousal")``; a rating is one number
         per dimension, given as numbers, a sequence, a dict or a string such as ``"7.50#6.25"``.
     rating_range : ``(low, high)`` of the rating scale, needed for continuous F1 (e.g. ``(1, 9)``).
+    headline : the headline measure, one of `headline_choices`; by default the convention of the task (see
+        `default_headline`). Fixing it in advance, rather than choosing among the measures after seeing them,
+        keeps scores comparable across studies (Post 2018; Taillé et al. 2020).
+    normalizers : how span text is normalised before spans are compared by text, in order: names of built-ins
+        (``"whitespace"``, ``"case"``, ``"punctuation"``, ``"articles"``) or functions from text to text. By default
+        whitespace is collapsed and case folded (only whitespace with ``case_sensitive``). LLM and human spans often
+        differ by articles and punctuation (Han et al. 2023); ``("whitespace", "case", "articles")`` lets "the
+        service" match "service". The names go into the signature, a function as ``custom:<module>.<name>``.
+    articles : the words the ``"articles"`` normaliser removes at the start of a span (default a, an, the).
+    combinations : groups of fields, such as ``[("category", "polarity"), ("aspect", "opinion")]``, each reported as
+        tuple F1 with that group as the identity (``combination_f1``), as ABSA studies report F1 for term, category,
+        term + category and so on (OATS; ROAST; MEMD-ABSA). None by default.
 
     With ``level="ordinal"`` and ``order``, the label of a structured scheme is an ordered scale of any
     length (for example five polarities from "very negative" to "very positive"); matched units then also
@@ -108,6 +149,11 @@ class Scheme:
     rating_dims: tuple = ("rating",)
     rating_range: tuple | None = None
     categories: tuple | None = None
+    headline: str | None = None
+    inverses: Mapping = field(default_factory=dict)
+    combinations: tuple = ()
+    normalizers: tuple | None = None
+    articles: tuple = ARTICLES
 
     def __post_init__(self):
         self._set("fields", tuple(self.fields))
@@ -119,6 +165,7 @@ class Scheme:
         if self.symmetric is not None:
             self._set("symmetric", self._checked_symmetric())
         self._set("undirected_labels", frozenset(self._norm(v) for v in self.undirected_labels))
+        self._set("inverses", self._checked_inverses())
         if self.order is not None:
             self._set("order", self._checked_order())
         if self.categories is not None:
@@ -130,6 +177,10 @@ class Scheme:
         self._set("rating_dims", tuple(self.rating_dims))
         if self.rating_range is not None:
             self._set("rating_range", self._checked_range())
+        self._set("combinations", self._checked_combinations())
+        self._set("normalizers", self._checked_normalizers())
+        self._set("articles", tuple(str(w).lower() for w in self.articles))
+        self._set("headline", self._checked_headline())
 
     def _set(self, name, value):
         object.__setattr__(self, name, value)
@@ -177,6 +228,37 @@ class Scheme:
         if len(first) != len(second) or first[0] not in self.spans or second[0] not in self.spans:
             raise errors.bad_symmetric_groups()
         return first, second
+
+    def _checked_normalizers(self) -> tuple | None:
+        if self.normalizers is None:
+            return None
+        out = tuple(self.normalizers)
+        for step in out:
+            if not callable(step):
+                check_choice("normalizer", step, NORMALIZERS)
+        return out
+
+    def _checked_combinations(self) -> tuple:
+        out = []
+        for group in self.combinations:
+            group = (group,) if isinstance(group, str) else tuple(group)
+            unknown = [f for f in group if f not in self.fields or f == self.rating]
+            if not group or unknown:
+                raise errors.fields_not_in_scheme("combinations", unknown or [group],
+                                                  tuple(f for f in self.fields if f != self.rating))
+            out.append(group)
+        return tuple(dict.fromkeys(out))
+
+    def _checked_inverses(self) -> dict:
+        inverses = {self._norm(k): self._norm(v) for k, v in dict(self.inverses).items()}
+        if not inverses:
+            return {}
+        if self.symmetric is None or self.label is None:
+            raise errors.inverses_need_relations()
+        looped = [k for k, v in inverses.items() if k == v or v in inverses]
+        if looped:
+            raise errors.inverse_loop(looped[0], inverses[looped[0]])
+        return inverses
 
     def _checked_order(self) -> tuple:
         order = tuple(self._norm(v) for v in self.order)
@@ -228,16 +310,21 @@ class Scheme:
         return self.universe is not None
 
     @property
-    def headline(self) -> str:
+    def default_headline(self) -> str:
         """
-        The headline measure.
+        The headline measure by the convention of the task, used unless ``headline`` names another.
 
         ``"cohen_kappa"`` where kappa has true negatives: one label per item, or a closed universe of
         units. For one ordinal label per item it is quadratic weighted kappa (``"weighted_kappa_quadratic"``),
-        so that near misses on the scale count as partial agreement. Otherwise pairwise F1: ``"exact_f1"``
+        so that near misses on the scale count as partial agreement; for one label on a declared interval or ratio
+        scale, Krippendorff's alpha with the distance of that scale (``"krippendorff_alpha"``): quadratic weighted
+        kappa approximates the intraclass correlation (Fleiss and Cohen 1973), and interval alpha is its
+        counterpart for any number of annotators and missing ratings. Otherwise pairwise F1: ``"exact_f1"``
         (exact-tuple F1) when units carry a label, and ``"detection_f1"`` for presence tasks, where the two
-        are equal.
+        are equal. The headline follows the declared level, never the look of the labels.
         """
+        if self.single and self.level in ("interval", "ratio"):
+            return "krippendorff_alpha"
         if self.single and self.level == "ordinal":
             return "weighted_kappa_quadratic"
         if self.single or self.closed:
@@ -245,14 +332,129 @@ class Scheme:
         return "detection_f1" if self.presence else "exact_f1"
 
     @property
+    def headline_choices(self) -> tuple:
+        """The measures that can be the headline of this scheme: those computed for it that have an interval."""
+        if self.single:
+            if self.level in ("interval", "ratio"):
+                return "krippendorff_alpha", "cohen_kappa", "observed_agreement"
+            weighted = ("weighted_kappa_quadratic", "weighted_kappa_linear") if self.level == "ordinal" else ()
+            return weighted + ("cohen_kappa", "krippendorff_alpha", "observed_agreement")
+        out = ("exact_f1", "detection_f1") + (("lenient_f1",) if self.span_identity else ())
+        if not self.presence:
+            out += ("label_agreement_matched", "label_kappa_matched")
+        if self.closed or not self.presence:
+            out += ("cohen_kappa", "krippendorff_alpha")
+        return out + ("observed_agreement",)
+
+    @property
+    def diagnostics(self) -> tuple:
+        """
+        The measures a report gives after the headline: a short list fixed by the kind of scheme, never a
+        combination of options. They explain the headline (which units were found, how they were labelled, where
+        boundaries differ, which field disagrees most) or allow comparison with studies that report another measure.
+        When ``headline`` names another measure than the convention (`default_headline`), the convention comes first.
+        """
+        if self.single:
+            if self.level in ("interval", "ratio"):
+                out = ["mean_absolute_difference", "cohen_kappa"]
+            elif self.level == "ordinal":
+                out = ["cohen_kappa", "krippendorff_alpha", "observed_agreement"]
+            else:
+                out = ["krippendorff_alpha", "gwet_ac1", "observed_agreement"]
+        else:
+            out = ["exact_f1"]
+            if self.symmetric and self.label is not None:
+                # The relation view: the argument pairs, then the relation type and direction given the arguments.
+                out += ["argument_pair_f1", "relation_agreement", "relation_kappa", "relation_pairs"]
+                out += ["direction_agreement"] if self.directed else []
+                out.append("pairs_only_one")
+            else:
+                out.append("detection_f1")
+                if not self.presence:
+                    kappa = "label_kappa_matched" if self.level == "nominal" else "label_alpha_matched"
+                    out += ["label_agreement_matched", kappa, "matched_pairs"]
+            out += [f"{a}_agreement" for a in self.attributes]
+            out += ["lenient_f1"] if self.span_identity else []
+            out += ["value_set_f1"] if self.symmetric or len(self.value_set_fields) > 1 else []
+            out += ["conditional_agreement"] if len(self.conditional_fields) > 1 else []
+            if self.rating is not None:
+                out += [f"{self.rating}_rmse"] + (["continuous_f1"] if self.rating_range is not None else [])
+            if self.closed or not self.presence:
+                out.append("cohen_kappa")
+            out += ["combination_f1"] if self.combinations else []
+        # When another headline is chosen, the convention of the task stays in the report, as the first diagnostic.
+        return tuple(m for m in dict.fromkeys([self.default_headline, *out]) if m != self.headline)
+
+    def _checked_headline(self) -> str:
+        if self.headline is None:
+            return self.default_headline
+        check_choice("headline", self.headline, self.headline_choices)
+        return self.headline
+
+    @property
+    def _normalizer_steps(self) -> tuple:
+        if self.normalizers is not None:
+            return self.normalizers
+        return ("whitespace",) if self.case_sensitive else ("whitespace", "case")
+
+    @property
+    def normalizer_names(self) -> tuple:
+        """The names of the normalisers applied to span text before spans are compared by text, in order."""
+        return tuple(step if isinstance(step, str) else
+                     f"custom:{getattr(step, '__module__', '?')}.{getattr(step, '__qualname__', repr(step))}"
+                     for step in self._normalizer_steps)
+
+    def normalize_text(self, text: str) -> str:
+        """
+        Span text as spans are compared by text: the normalisers applied in order (by default whitespace collapsed
+        and, unless ``case_sensitive``, case folded).
+
+        Examples
+        --------
+        >>> aste(normalizers=("whitespace", "case", "articles", "punctuation")).normalize_text("The  Service,")
+        'service'
+        """
+        for step in self._normalizer_steps:
+            text = _NORMALIZE[step](text, self) if isinstance(step, str) else str(step(text))
+        return text
+
+    def is_directed(self, label) -> bool:
+        """Whether a relation type has a direction: the scheme is directed and the type not among the undirected."""
+        return bool(self.symmetric) and self.directed and label not in self.undirected_labels
+
+    @property
+    def argument_fields(self) -> tuple:
+        """The span fields of the two arguments of a relation scheme (empty for other schemes)."""
+        return (self.symmetric[0][0], self.symmetric[1][0]) if self.symmetric else ()
+
+    @property
+    def value_set_fields(self) -> tuple:
+        """
+        The fields of value-set F1: the identity fields. When no relation type has a direction, the two arguments
+        are one field, ``"argument"``, since either can be written first.
+        """
+        return tuple(self.value_set_groups)
+
+    @property
+    def value_set_groups(self) -> dict:
+        """``{field of value-set F1: the fields whose values it compares}`` (see `value_set_fields`)."""
+        if not (self.symmetric and not self.directed):
+            return {f: (f,) for f in self.identity}
+        arguments = self.argument_fields
+        return {(ARGUMENT if f in arguments else f): (arguments if f in arguments else (f,)) for f in self.identity}
+
+    @property
+    def conditional_fields(self) -> tuple:
+        """
+        The fields of conditional agreement: every field of the tuple but the rating (identity fields, label and
+        attributes); conditional agreement on a field is measured on the units matched on all the others.
+        """
+        return tuple(f for f in self.fields if f != self.rating)
+
+    @property
     def span_identity(self) -> list:
         """The identity fields that are spans."""
         return [f for f in self.identity if f in self.spans]
-
-    @property
-    def compared_fields(self) -> list:
-        """The fields compared by element F1: every field except the attributes."""
-        return [f for f in self.fields if f not in self.attributes and f != self.rating]
 
     def with_(self, **changes) -> Scheme:
         """
@@ -260,7 +462,8 @@ class Scheme:
 
         If the scheme uses the default identity (every field but the label, the rating and the attributes)
         and ``identity`` is not among the changes, the identity is derived again from the new fields, so
-        that, for example, moving a field to the attributes also takes it out of the identity.
+        that, for example, moving a field to the attributes also takes it out of the identity. A default
+        headline is derived again in the same way.
 
         Examples
         --------
@@ -268,9 +471,13 @@ class Scheme:
         True
         >>> aste().with_(attributes=("opinion",)).identity
         ('aspect',)
+        >>> acd().with_(universe=["food", "price"]).headline
+        'cohen_kappa'
         """
         if "identity" not in changes and self.identity == self._default_identity():
             changes["identity"] = None
+        if "headline" not in changes and self.headline == self.default_headline:
+            changes["headline"] = None
         return replace(self, **changes)
 
     def __repr__(self):
@@ -281,6 +488,10 @@ class Scheme:
             parts.append(f"universe={len(self.universe)} units")
         if self.rating is not None:
             parts.append(f"rating={self.rating!r}{self.rating_dims}")
+        if self.headline != self.default_headline:
+            parts.append(f"headline={self.headline!r}")
+        if self.combinations:
+            parts.append(f"combinations={self.combinations}")
         return f"Scheme<{self.name}>({', '.join(parts)})"
 
     def _norm(self, v):
@@ -288,6 +499,47 @@ class Scheme:
             return v
         v = " ".join(v.split())
         return fold_case(v, self.case_sensitive) if v else None
+
+    def resolve_keys(self, keys) -> tuple[dict, list[str]]:
+        """
+        Which key holds each field: the field's own name first, then one of its other names (``aliases``).
+
+        This is the one resolver of field names that every layout and command uses (`agreemint.read` for long and
+        nested records, ``convert``, ``report`` and ``audit``). A field whose own name is present ignores its aliases,
+        with a note; a field with two aliases present and not its own name is an error that asks which to use.
+
+        Parameters
+        ----------
+        keys : iterable
+            The keys present (column names, or the keys of a unit).
+
+        Returns
+        -------
+        tuple
+            ``({field: key}, notes)`` for the fields found.
+
+        Examples
+        --------
+        >>> atsa().resolve_keys(["aspect", "sentiment"])
+        ({'aspect': 'aspect', 'polarity': 'sentiment'}, [])
+        >>> atsa().resolve_keys(["aspect", "polarity", "sentiment"])[1]
+        ["polarity: read from 'polarity'; the alias 'sentiment' is ignored"]
+        """
+        present = list(dict.fromkeys(keys))
+        found, notes = {}, []
+        for f in self.fields:
+            aliases = [k for k in present if k != f and self.aliases.get(k) == f]
+            if f in present:
+                found[f] = f
+                if aliases:
+                    ignored = " and ".join(repr(a) for a in aliases)
+                    notes.append(f"{f}: read from {f!r}; the alias{'es' if len(aliases) > 1 else ''} {ignored} "
+                                 f"{'are' if len(aliases) > 1 else 'is'} ignored")
+            elif len(aliases) == 1:
+                found[f] = aliases[0]
+            elif aliases:
+                raise errors.ambiguous_aliases(f, aliases)
+        return found, notes
 
     def rows(self, annotation) -> list[dict]:
         """Split one item's annotation into rows (one dict of field values per tuple)."""
@@ -312,11 +564,11 @@ class Scheme:
         raise errors.bare_value(self.name, self.fields, element)
 
     def _row_from_mapping(self, element: Mapping) -> dict:
-        # Keys are mapped through the aliases (e.g. 'sentiment' -> 'polarity'). A dict without any scheme field
-        # is a single value only for one-field schemes (e.g. a span given as a dict).
-        row = {self.aliases.get(k, k): v for k, v in element.items()}
-        if any(f in row for f in self.fields):
-            return {f: row.get(f) for f in self.fields}
+        # Keys are resolved as in every layout: the field's own name, else its alias ('sentiment' for 'polarity'). A
+        # dict without any scheme field is a single value only for one-field schemes (e.g. a span given as a dict).
+        found, _ = self.resolve_keys(element)
+        if found:
+            return {f: element[found[f]] if f in found else None for f in self.fields}
         if len(self.fields) == 1:
             return {self.fields[0]: element}
         raise errors.no_scheme_fields(element, self.fields)
@@ -346,9 +598,12 @@ class Scheme:
                 out[f] = as_flag(value)
         return out
 
-    def units(self, rows: Sequence[dict], span_modes: Mapping[str, str]) -> ItemUnits:
-        """Build the units of one item from its normalized rows."""
-        return UnitsBuilder(self, span_modes).add_all(rows)
+    def units(self, rows: Sequence[dict], span_modes: Mapping[str, str], canonical: Mapping | None = None) -> ItemUnits:
+        """
+        Build the units of one item from its normalized rows; ``canonical`` maps ``(field, key)`` to the key that
+        stands for a group of alternative spans (see `Span`).
+        """
+        return UnitsBuilder(self, span_modes, canonical).add_all(rows)
 
 
 def to_rating(value, dims: Sequence[str]) -> tuple | None:
@@ -415,15 +670,17 @@ def _frozen_or_none(values):
 
 
 def labels(*, level: str = "nominal", order: Sequence | None = None, categories: Sequence | None = None,
-           case_sensitive: bool = False) -> Scheme:
+           case_sensitive: bool = False, headline: str | None = None) -> Scheme:
     """
     One label per item (classification).
 
     Parameters
     ----------
     level : {"nominal", "ordinal", "interval", "ratio"}
-        Level of measurement, used by Krippendorff's alpha. Ordinal labels without an ``order`` are ordered as
-        numbers, so they must be numbers; interval and ratio labels must be numbers too.
+        Level of measurement. Ordinal labels without an ``order`` are ordered as numbers, so they must be numbers;
+        interval and ratio labels must be numbers too, and make Krippendorff's alpha with the interval distance
+        (a - b)^2 or the ratio distance ((a - b) / (a + b))^2 the headline, with the mean absolute difference as
+        a diagnostic in the units of the scale. Ratio labels must be strictly positive.
     order : sequence, optional
         Order of ordinal labels, lowest first; giving it makes the level ordinal and quadratic weighted kappa the
         headline.
@@ -433,6 +690,8 @@ def labels(*, level: str = "nominal", order: Sequence | None = None, categories:
         weighted kappa: with ``categories=[1, 2, 3, 4, 5]``, 2 and 4 are two steps apart even if nobody used 3.
     case_sensitive : bool
         Compare labels as given instead of case-folded.
+    headline : str, optional
+        Another headline measure than the convention (see `Scheme.headline_choices`).
 
     Returns
     -------
@@ -447,7 +706,8 @@ def labels(*, level: str = "nominal", order: Sequence | None = None, categories:
         level = "ordinal"
     return _scheme("labels", ("label",), label="label", single=True, level=level,
                    order=tuple(order) if order is not None else None,
-                   categories=tuple(categories) if categories is not None else None, case_sensitive=case_sensitive)
+                   categories=tuple(categories) if categories is not None else None, case_sensitive=case_sensitive,
+                   headline=headline)
 
 
 def multilabel(labels: Iterable[Hashable] | None = None, **kw) -> Scheme:

@@ -23,6 +23,74 @@ def test_any_number_of_nominal_polarities():
     assert "label_weighted_kappa_linear_matched" not in m          # nominal: no order, no weights
 
 
+# ------------------------------------------------------------------------------------- interval and ratio scales
+def _ratings(seed, annotators=3, items=40, missing=0.15, low=1.0):
+    rng = np.random.default_rng(seed)
+    truth = rng.uniform(low, 5, items)
+    data = {}
+    for k in range(annotators):
+        values = np.round(truth + rng.normal(0, 0.6, items), 1).clip(low, 5)
+        data[f"r{k}"] = {i: float(v) for i, v in enumerate(values) if rng.random() >= missing}
+    return data
+
+
+@pytest.mark.parametrize("level", ["interval", "ratio"])
+@pytest.mark.parametrize("seed", range(5))
+def test_interval_and_ratio_alpha_match_the_krippendorff_package(level, seed):
+    kp = pytest.importorskip("krippendorff")
+    data = _ratings(seed)                                           # three annotators, ratings missing at random
+    ag = am.Agreement(data, am.labels(level=level), bootstrap=0)
+    assert ag.scheme.headline == "krippendorff_alpha"
+    items = sorted({i for d in data.values() for i in d})
+    matrix = np.array([[d.get(i, np.nan) for i in items] for d in data.values()])
+    assert ag.alpha() == pytest.approx(kp.alpha(reliability_data=matrix, level_of_measurement=level), abs=1e-9)
+    pair = ag.pair("r0", "r1")
+    assert pair.score == pair.krippendorff_alpha == pytest.approx(
+        kp.alpha(reliability_data=matrix[:2], level_of_measurement=level), abs=1e-9)
+    shared = [i for i in items if i in data["r0"] and i in data["r1"]]
+    assert pair.mean_absolute_difference == pytest.approx(np.mean([abs(data["r0"][i] - data["r1"][i]) for i in shared]))
+
+
+def test_interval_alpha_counts_near_misses_that_kappa_does_not():
+    rng = np.random.default_rng(3)
+    a = rng.integers(1, 6, 60).astype(float)
+    b = a + rng.choice([-0.1, 0.1], 60)                              # ratings 1-5 that differ by +-0.1
+    data = {"A": dict(enumerate(a.tolist())), "B": dict(enumerate(b.tolist()))}
+    m = am.Agreement(data, am.labels(level="interval"), bootstrap=0).pair("A", "B")
+    assert m.score_metric == "krippendorff_alpha" and m.score > 0.99
+    assert m.cohen_kappa < 0.1                                       # every rating differs, so kappa is low
+    assert m.mean_absolute_difference == pytest.approx(0.1)
+    rep = am.Agreement(data, am.labels(level="interval"), bootstrap=0).report()
+    assert [k for k, _ in rep.measures()] == ["krippendorff_alpha", "mean_absolute_difference", "cohen_kappa"]
+    assert "scale=interval|metric=interval" in rep.signature("krippendorff_alpha")
+    assert "scale=interval|metric=absolute" in rep.signature("mean_absolute_difference")
+
+
+def test_the_headline_follows_the_declared_scale_not_the_look_of_the_labels():
+    data = {"A": {1: 1, 2: 2, 3: 3, 4: 4}, "B": {1: 1, 2: 3, 3: 3, 4: 4}}
+    with pytest.warns(UserWarning, match="labels are numbers but the scale is nominal"):
+        ag = am.Agreement(data, bootstrap=0)
+    assert ag.scheme.headline == "cohen_kappa"                     # numbers alone do not make a scale
+    assert am.Agreement(data, am.labels(level="interval"), bootstrap=0).scheme.headline == "krippendorff_alpha"
+
+
+def test_labels_on_an_interval_scale_get_no_table_per_label():
+    # Points on a scale are not categories: specific agreement on 2.5 against 3.0 says nothing.
+    data = {"A": {1: 1.5, 2: 3.0, 3: 4.0, 4: 2.0}, "B": {1: 2.5, 2: 3.0, 3: 1.0, 4: 2.0}}
+    report = am.Agreement(data, am.labels(level="interval"), bootstrap=0).report()
+    assert report.labels is None and "per label" not in str(report) and "per_label" not in report.to_dict()
+    assert am.Agreement(data, am.labels(level="ordinal"), bootstrap=0).report().labels    # ordered categories keep it
+
+
+def test_the_ratio_distance_needs_strictly_positive_values():
+    with pytest.raises(am.errors.CoefficientError, match="strictly positive"):
+        am.Agreement({"A": {1: 0, 2: 2}, "B": {1: 0, 2: 3}}, am.labels(level="ratio"))
+    with pytest.raises(am.errors.CoefficientError, match="strictly positive"):
+        am.krippendorff_alpha([[0, 0], [1, 2]], level="ratio")
+    ratios = am.Agreement({"A": {1: 1, 2: 2}, "B": {1: 1, 2: 4}}, am.labels(level="ratio"), bootstrap=0)
+    assert ratios.alpha() == pytest.approx(am.krippendorff_alpha([[1, 1], [2, 4]], level="ratio"))
+
+
 # ------------------------------------------------------------------------------------- ordered scales
 def test_five_point_scale_adds_weighted_kappa_and_ordinal_alpha():
     s = am.aste(polarities=FIVE)
@@ -120,7 +188,7 @@ def test_rating_is_not_part_of_the_unit():
     s = am.dimasqp()
     assert s.identity == ("aspect", "category", "opinion")
     assert s.presence and s.headline == "detection_f1"
-    assert "va" not in s.compared_fields
+    assert "va" not in s.value_set_fields and "va" not in s.conditional_fields
 
 
 def test_rating_measures_on_matched_units():

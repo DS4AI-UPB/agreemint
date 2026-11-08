@@ -26,7 +26,12 @@ def test_aste_hand_worked():
     assert m.detection_f1 == pytest.approx(2 * 2 / 5)
     assert m.exact_f1 == pytest.approx(2 * 1 / 5)
     assert m.label_agreement_matched == pytest.approx(0.5)
-    assert m.element_f1 == pytest.approx({"aspect": 0.8, "opinion": 0.8, "polarity": 0.5})
+    assert m.value_set_f1 == pytest.approx({"aspect": 0.8, "opinion": 0.8})      # identity fields only
+    assert m.matched_pairs == 2 and m.label_kappa_matched == pytest.approx(1 / 3)      # po 1/2, pe 1/4
+    # conditional agreement: polarity on the units matched on aspect and opinion (1 of 2); aspect on the units
+    # matched on opinion and polarity, opinion on those matched on aspect and polarity (1 of 1)
+    assert m.conditional_agreement == pytest.approx({"aspect": 1.0, "opinion": 1.0, "polarity": 0.5})
+    assert m.conditional_pairs == {"aspect": 1, "opinion": 1, "polarity": 2}
     assert m.item_agreement == 0.0
     assert m.units_a == 2 and m.units_b == 3
 
@@ -99,10 +104,26 @@ def test_no_shared_items_warns():
         am.Agreement({"A": {"s1": "pos"}, "B": {"s2": "pos"}}, bootstrap=0)
 
 
+def test_annotators_who_share_few_items_warn_and_the_share_is_configurable():
+    low = {"A": {i: "x" for i in range(10)}, "B": {i: "x" for i in range(7, 17)}}      # 3 of 10 shared
+    with pytest.warns(UserWarning, match=r"fewer than half of the items .*: A and B \(3 of 10\)"):
+        am.Agreement(low, bootstrap=0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        am.Agreement(low, bootstrap=0, min_shared=0.2)                               # 3 of 10 is enough here
+        am.Agreement(low, bootstrap=0, min_shared=0)                                 # off
+        am.Agreement({"A": {i: "x" for i in range(10)}, "B": {i: "y" for i in range(10)}}, bootstrap=0)   # full
+        am.Agreement({"A": {i: "x" for i in range(4)}, "B": {i: "x" for i in range(2, 10)}}, bootstrap=0)  # 2 of 4
+    with pytest.warns(UserWarning, match="fewer than 40% of the items"):
+        am.Agreement(low, bootstrap=0, min_shared=0.4)
+    with pytest.raises(am.errors.OptionError, match="min_shared"):
+        am.Agreement(low, min_shared=2)
+
+
 def test_item_ids_written_differently_warn():
     with pytest.warns(UserWarning, match="written differently"):
         am.Agreement({"A": {"s1": "pos", 2: "neg", "s3": "pos"}, "B": {"S1 ": "pos", "2": "neg", "s3": "pos"}},
-                     bootstrap=0)
+                     bootstrap=0, min_shared=0)
 
 
 def test_empty_everywhere_is_degenerate():
@@ -114,9 +135,12 @@ def test_empty_everywhere_is_degenerate():
 def test_degenerate_one_covers_every_f1():
     data = {"A": {0: [], 1: []}, "B": {0: [], 1: []}}
     m = am.Agreement(data, am.spans(), degenerate="one", bootstrap=0).pair("A", "B")
-    assert m.detection_f1 == m.exact_f1 == m.lenient_f1 == 1.0 and m.element_f1 == {"entity": 1.0, "type": 1.0}
-    m = am.Agreement(data, am.spans(), bootstrap=0).pair("A", "B")
-    assert math.isnan(m.lenient_f1) and math.isnan(m.element_f1["entity"])
+    assert m.detection_f1 == m.exact_f1 == m.lenient_f1 == 1.0
+    assert all(math.isnan(v) for v in m.conditional_agreement.values())          # no matched units to compare
+    m = am.Agreement(data, am.aste(), bootstrap=0, degenerate="one").pair("A", "B")
+    assert m.value_set_f1 == {"aspect": 1.0, "opinion": 1.0}
+    m = am.Agreement(data, am.aste(), bootstrap=0).pair("A", "B")
+    assert math.isnan(m.lenient_f1) and math.isnan(m.value_set_f1["aspect"])
     data = {"A": {0: [], 1: [(("x", 0, 1), "P")], 2: []}, "B": {0: [], 1: [(("x", 0, 1), "P")], 2: []}}
     m = am.Agreement(data, am.spans(), degenerate="one", bootstrap=200, intervals="all").pair("A", "B")
     assert m.lenient_f1_ci == m.exact_f1_ci == (1.0, 1.0) and "lenient_f1_ci_undefined" not in m
@@ -140,7 +164,7 @@ def test_three_annotators_light_alpha_fleiss():
 
 def test_alpha_with_missing_items_uses_pairable_ones():
     data = {"A": {1: "x", 2: "y", 3: "x"}, "B": {1: "x", 2: "x"}, "C": {3: "y", 4: "x"}}
-    ag = am.Agreement(data, bootstrap=0)
+    ag = am.Agreement(data, bootstrap=0, min_shared=0)
     assert ag.alpha() == pytest.approx(am.krippendorff_alpha([["x", "x"], ["y", "x"], ["x", "y"]]))
     assert math.isnan(ag.fleiss())                     # no item done by everyone
 
@@ -254,8 +278,44 @@ def test_relations_end_to_end():
     m = am.Agreement({"A": {0: a}, "B": {0: b}}, am.relations(), bootstrap=0).pair("A", "B")
     assert m.detection_f1 == 1.0
     assert m.label_agreement_matched == 0.0
-    assert m.label_agreement_ignoring_direction == 1.0
+    assert m.relation_agreement == 1.0 and m.direction_agreement == 0.0
     assert m.head_type_agreement == 1.0 and m.tail_type_agreement == 1.0
+
+
+def test_symmetric_relation_types_are_put_in_a_canonical_order_before_every_measure():
+    a, b = [("X", "t", "sibling", "Y", "t")], [("Y", "t", "sibling", "X", "t")]
+    m = am.Agreement({"A": {0: a}, "B": {0: b}}, am.relations(directed=False), bootstrap=0).pair("A", "B")
+    assert m.exact_f1 == m.detection_f1 == 1.0
+    assert m.value_set_f1 == {"argument": 1.0}                       # argument F1 instead of head and tail F1
+    assert m.conditional_agreement == {"head": 1.0, "head_type": 1.0, "relation": 1.0, "tail": 1.0,
+                                       "tail_type": 1.0}
+    mixed = am.relations(undirected_labels=["sibling"])              # one symmetric type in a directed scheme
+    m = am.Agreement({"A": {0: a}, "B": {0: b}}, mixed, bootstrap=0).pair("A", "B")
+    assert m.exact_f1 == 1.0 and m.value_set_f1 == {"head": 1.0, "tail": 1.0}   # head and tail after orientation
+    assert math.isnan(m.direction_agreement) and m.direction_pairs == 0           # no direction to compare
+
+
+def test_directed_relations_with_flipped_arguments_disagree_on_direction():
+    a, b = [("X", "t", "causes", "Y", "u")], [("Y", "u", "causes", "X", "t")]
+    m = am.Agreement({"A": {0: a}, "B": {0: b}}, am.relations(), bootstrap=0).pair("A", "B")
+    assert m.detection_f1 == 1.0 and m.matched_pairs == 1            # matched as an unordered pair
+    assert m.exact_f1 == 0.0                                         # (Y, causes, X) is another triple
+    assert m.direction_agreement == 0.0 and m.direction_pairs == 1
+    assert m.value_set_f1 == {"head": 0.0, "tail": 0.0}              # directed types keep the order written
+    assert m.head_type_agreement == 1.0                             # X has type t for both annotators
+
+
+def test_inverse_relation_types_are_turned_around():
+    scheme = am.relations(inverses={"Has_Part": "part_of"})
+    assert scheme.inverses == {"has_part": "part_of"}
+    a, b = [("wheel", "t", "part_of", "car", "t")], [("car", "t", "has_part", "wheel", "t")]
+    m = am.Agreement({"A": {0: a}, "B": {0: b}}, scheme, bootstrap=0).pair("A", "B")
+    assert m.exact_f1 == m.direction_agreement == 1.0 and m.value_set_f1 == {"head": 1.0, "tail": 1.0}
+    assert "orient=directed+inverses" in am.Agreement({"A": {0: a}, "B": {0: b}}, scheme).report().signature("exact_f1")
+    with pytest.raises(am.errors.SchemeError, match="turns back"):
+        am.relations(inverses={"has_part": "part_of", "part_of": "has_part"})
+    with pytest.raises(am.errors.SchemeError, match="relation schemes"):
+        am.aste(inverses={"positive": "negative"})
 
 
 def test_relation_lenient_f1_when_boundaries_change_the_order_of_the_arguments():
@@ -266,6 +326,18 @@ def test_relation_lenient_f1_when_boundaries_change_the_order_of_the_arguments()
     reversed_b = {"A": {"s": a}, "B": {"s": [("service", "org", "served_by", "pizza", "food")]}}
     assert am.Agreement(reversed_b, am.relations(), bootstrap=0).pair("A", "B").lenient_f1 == 0.0
     assert am.Agreement(reversed_b, am.relations(directed=False), bootstrap=0).pair("A", "B").lenient_f1 == 1.0
+
+
+def test_lenient_f1_swaps_argument_types_in_the_identity_along_with_their_arguments():
+    # Undirected relations whose argument types are part of the unit: when boundaries change the canonical order,
+    # the other order swaps each argument together with its type.
+    scheme = am.relations(directed=False).with_(identity=("head", "head_type", "tail", "tail_type"), attributes=())
+    a = [("the bank", "ORG", "near", "river", "LOC")]                   # "river" sorts before "the bank"
+    b = [("bank", "ORG", "near", "river", "LOC")]                       # "bank" sorts before "river"
+    m = am.Agreement({"A": {"s": a}, "B": {"s": b}}, scheme, bootstrap=0).pair("A", "B")
+    assert m.exact_f1 == 0.0 and m.lenient_f1 == 1.0
+    other_type = {"A": {"s": a}, "B": {"s": [("bank", "LOC", "near", "river", "LOC")]}}
+    assert am.Agreement(other_type, scheme, bootstrap=0).pair("A", "B").lenient_f1 == 0.0
 
 
 def test_span_comparison_mode():
@@ -359,7 +431,7 @@ def test_units_outside_the_universe_warn():
 def test_report_counts_undefined_pairs():
     ag = am.Agreement({"A": {1: "x", 2: "x"}, "B": {1: "x", 2: "x"}, "C": {1: "x", 2: "y"}}, bootstrap=0)
     assert ag.cohen() == 0.0
-    assert "score undefined for 1 of 3 pairs" in str(ag.report())
+    assert "the headline is undefined for 1 of 3 pairs" in str(ag.report())
 
 
 def test_block_change_interval():
@@ -432,6 +504,14 @@ def test_agreement_per_label_over_pairs():
     assert lo <= per["x"].specific_agreement <= hi
 
 
+def test_the_mean_over_pairs_leaves_out_what_describes_the_intervals():
+    data = {"A": {i: "x" for i in range(10)}, "B": {i: "y" if i == 3 else "x" for i in range(10)},
+            "C": {i: "y" if i == 5 else "x" for i in range(10)}}
+    report = am.Agreement(data, bootstrap=200).report()
+    assert any("score_ci_undefined" in m for m in report.pairs.values())       # kappa undefined in some resamples
+    assert not any(k.endswith(("_ci", "_ci_undefined")) for k in report.mean)
+
+
 def test_terminal_friendly_output():
     ag = am.Agreement({"A": {0: A_ASTE, 1: A_ASTE}, "B": {0: B_ASTE, 1: A_ASTE}}, am.aste(), bootstrap=20)
     assert type(ag.alpha()) is float and type(ag.cohen()) is float
@@ -476,34 +556,224 @@ def test_report_outputs():
     ag = am.Agreement({"A": {0: A_ASTE, 1: []}, "B": {0: B_ASTE, 1: []}, "C": {0: A_ASTE}}, am.aste(), bootstrap=50)
     rep = ag.report()
     assert set(rep.pairs) == {("A", "B"), ("A", "C"), ("B", "C")}
-    assert "element_f1" in rep.mean and "krippendorff_alpha" in rep.dataset
+    assert "krippendorff_alpha" in rep.dataset
     text = str(rep)
-    assert "A vs B" in text and "headline" in text
-    d = rep.to_dict()
-    assert d["scheme"] == "aste" and "A vs B" in d["pairs"]
+    assert "A vs B" in text and "headline: exact_f1" in text
+    d = json.loads(json.dumps(rep.to_dict()))
+    assert d["scheme"] == "aste" and d["headline"] == "exact_f1"
+    assert d["measures"]["exact_f1"]["pairs"]["A vs B"]["value"] == pytest.approx(0.4)
+    assert d["measures"]["exact_f1"]["pairs"]["A vs B"]["ci"] == pytest.approx([0.4, 0.4])
     pd = pytest.importorskip("pandas")
     df = rep.to_frame()
-    assert isinstance(df, pd.DataFrame) and len(df) == 3 and "element_f1.aspect" in df.columns
+    assert isinstance(df, pd.DataFrame)
+    assert list(df.columns) == ["role", "measure", "field", "label", "a", "b", "pair", "n_items", "value", "ci_low",
+                                "ci_high", "signature"]
+    headline = df[df.measure == "exact_f1"]
+    assert list(headline.pair) == ["A vs B", "A vs C", "B vs C", "mean over pairs"]   # three pairs and their mean
+    assert headline.value.tolist() == pytest.approx([0.4, 1.0, 0.4, 0.6])
 
 
 def test_report_tables_and_methods_paragraph():
     ag = am.Agreement({"A": {0: A_ASTE, 1: []}, "B": {0: B_ASTE, 1: []}, "C": {0: A_ASTE}}, am.aste(), bootstrap=50)
     rep = ag.report()
     rows = rep.table()
-    assert rows[0] == ["pair", "items", "score", "detection F1", "label agreement", "lenient F1"]
-    assert rows[1] == ["A vs B", "2", "0.400 [0.400, 0.400]", "0.800 [0.800, 0.800]", "0.500", "0.400"]
-    assert rows[-1] == ["mean over pairs", "", "0.600", "0.867", "0.667", "0.600"]
-    assert rep.to_markdown().splitlines()[1] == "| :--- | ---: | ---: | ---: | ---: | ---: |"
+    assert rows[0][:5] == ["pair", "items", "exact-tuple F1", "detection F1", "label agreement"]
+    assert rows[1][:5] == ["A vs B", "2", "0.400 [0.400, 0.400]", "0.800 [0.800, 0.800]", "0.500"]
+    assert rows[-1][:5] == ["mean over pairs", "", "0.600", "0.867", "0.667"]
+    assert rep.table(["exact_f1", "lenient_f1"])[-1] == ["mean over pairs", "", "0.600", "0.600"]
+    assert rep.to_markdown().splitlines()[1] == "| :--- " + "| ---: " * (len(rows[0]) - 1) + "|"
     latex = rep.to_latex(label="tab:agreement")
-    assert "\\label{tab:agreement}" in latex and "95\\% CI in brackets" in latex and latex.count("\\midrule") == 2
+    assert "\\label{tab:agreement}" in latex and "95\\% CI in brackets" in latex and latex.count("\\midrule") >= 2
     text = rep.methods()
     assert text.startswith(f"Agreement was computed with agreemint {am.__version__} on 2 items annotated by 3 "
                            f"annotators, 1 of them finished by all.")
     assert "the headline measure is pairwise exact-tuple F1" in text
-    assert text.endswith("The mean exact-tuple F1 over the 3 pairs of annotators is 0.600 (95% CI 0.600 to 0.600).")
+    assert ("The mean exact-tuple F1 over the 3 pairs of annotators is 0.600 (95% CI 0.600 to 0.600). Signature of "
+            f"the headline: {rep.signature('exact_f1')}.") in text
     names = am.Agreement({"ana_1": dict(enumerate("xyxyxyxy")), "B&C": dict(enumerate("xyxxxyyy"))}, bootstrap=0)
     assert "ana\\_1 vs B\\&C & 8 & 0.500" in names.report().to_latex()
-    assert names.report().methods().endswith("The Cohen's kappa between ana_1 and B&C is 0.500.")
+    assert "The Cohen's kappa between ana_1 and B&C is 0.500." in names.report().methods()
+
+
+def test_label_fields_are_compared_on_matched_units_not_as_value_sets():
+    a = [("t1", "o1", "POS"), ("t2", "o2", "POS"), ("t3", "o3", "POS")]
+    b = [("t1", "o1", "POS"), ("t2", "o2", "NEG"), ("t3", "o3", "NEG")]           # two flipped to NEG
+    as_sets = am.tuples(["aspect", "opinion", "polarity"], spans=["aspect", "opinion"])   # every field a value set
+    m = am.Agreement({"A": {1: a}, "B": {1: b}}, am.aste(), bootstrap=0).pair("A", "B")
+    assert m.label_agreement_matched == pytest.approx(1 / 3) and m.matched_pairs == 3
+    assert "polarity" not in m.value_set_f1
+    sets = am.Agreement({"A": {1: a}, "B": {1: b}}, as_sets, bootstrap=0).pair("A", "B")
+    assert sets.value_set_f1["polarity"] == pytest.approx(2 / 3)
+    a, b = [("t1", "o1", "POS"), ("t2", "o2", "NEG")], [("t1", "o1", "NEG"), ("t2", "o2", "POS")]
+    m = am.Agreement({"A": {1: a}, "B": {1: b}}, am.aste(), bootstrap=0).pair("A", "B")
+    assert m.label_agreement_matched == 0.0 and m.matched_pairs == 2
+    assert am.Agreement({"A": {1: a}, "B": {1: b}}, as_sets, bootstrap=0).pair("A", "B").value_set_f1["polarity"] == 1.0
+
+
+def test_conditional_agreement_is_tuple_f1_over_tuple_f1_without_the_field():
+    rng = random.Random(7)
+    words = ["pizza", "wine", "staff", "bread"]
+
+    def annotation():
+        # Distinct aspects and distinct opinions in an item, so that no annotator repeats a tuple without any field.
+        n = rng.randint(0, 4)
+        return list(zip(rng.sample(words, n), rng.sample(words, n), [rng.choice(["pos", "neg"]) for _ in range(n)]))
+
+    data = {name: {k: annotation() for k in range(30)} for name in "AB"}
+    m = am.Agreement(data, am.aste(), bootstrap=0).pair("A", "B")
+    for field in ("aspect", "opinion", "polarity"):
+        rest = [f for f in ("aspect", "opinion", "polarity") if f != field]
+        without = {name: {k: [tuple(t[("aspect", "opinion", "polarity").index(f)] for f in rest) for t in units]
+                          for k, units in items.items()} for name, items in data.items()}
+        f1_without = am.Agreement(without, am.tuples(rest, spans=[f for f in rest if f != "polarity"]),
+                                  bootstrap=0).pair("A", "B").detection_f1
+        assert m.conditional_agreement[field] == pytest.approx(m.exact_f1 / f1_without), field
+
+
+def test_matched_units_core_tuple_f1_is_identity_f1_times_agreement_on_the_rest():
+    from agreemint.matching import MatchedUnits
+    rng = random.Random(11)
+    fields = ("w", "x", "y", "z")
+    scheme = am.tuples(fields, name="four")                            # a presence scheme: every field compared
+    for case in range(40):
+        identity = tuple(rng.sample(fields, rng.randint(1, 3)))
+        rest = [f for f in fields if f not in identity]
+
+        def annotation():
+            rows, seen = [], set()
+            for _ in range(rng.randint(0, 5)):
+                row = {f: rng.choice("ab") for f in fields}
+                key = tuple(row[f] for f in identity)
+                if key not in seen:                                    # no annotator repeats an identity
+                    seen.add(key)
+                    rows.append(row)
+            return rows
+
+        data = {name: {k: annotation() for k in range(6)} for name in "AB"}
+        ag = am.Agreement(data, scheme, bootstrap=0)
+        pairs = ag._pairs("A", "B")
+        core = MatchedUnits(pairs, scheme, identity)
+        whole = MatchedUnits(pairs, scheme, fields)
+        if core.matched:
+            assert whole.f1() == pytest.approx(core.f1() * core.agree_on_all(rest) / core.matched), (case, identity)
+        assert whole.f1(empty=0.0) == pytest.approx(ag.pair("A", "B").exact_f1 if pairs else 0.0, nan_ok=True)
+
+
+def test_combinations_of_fields_are_tuple_f1_with_that_identity():
+    rng = random.Random(5)
+    aspects, categories = ["pasta", "wine", "staff", "bread"], ["FOOD", "DRINKS", "SERVICE"]
+
+    def annotation():
+        # distinct aspects and (category, polarity) pairs, so that no annotator repeats a combination in an item
+        n = rng.randint(0, 3)
+        pairs = rng.sample([(c, p) for c in categories for p in ("pos", "neg")], n)
+        return [(a, c, p) for a, (c, p) in zip(rng.sample(aspects, n), pairs)]
+
+    data = {name: {k: annotation() for k in range(40)} for name in "AB"}
+    scheme = am.tasd(combinations=[("category", "polarity"), ("aspect",)])
+    assert am.tasd().combinations == () and "combination_f1" not in am.tasd().diagnostics   # none by default
+    ag = am.Agreement(data, scheme, bootstrap=0)
+    m = ag.pair("A", "B")
+    assert set(m.combination_f1) == {"category+polarity", "aspect"}
+    hand = {name: {k: [(c, p) for _, c, p in units] for k, units in items.items()} for name, items in data.items()}
+    by_hand = am.Agreement(hand, am.tuples(["category", "polarity"]), bootstrap=0).pair("A", "B")
+    assert m.combination_f1["category+polarity"] == pytest.approx(by_hand.exact_f1)
+    from agreemint.matching import MatchedUnits
+    pairs = ag._pairs("A", "B")
+    for group, rest in ((["category", "polarity"], ["aspect"]), (["aspect"], ["category", "polarity"])):
+        core = MatchedUnits(pairs, scheme, group)                   # the core identity holds for each combination
+        assert m.exact_f1 == pytest.approx(core.f1() * core.agree_on_all(rest) / core.matched)
+    rep = ag.report()
+    assert ("combination_f1.category+polarity", "diagnostic") in rep.measures()
+    assert "measure=combination_f1.category+polarity|" in rep.signature("combination_f1.category+polarity")
+    assert ag.combination_f1() == pytest.approx(m.combination_f1)
+    with pytest.raises(am.errors.SchemeError, match="combinations"):
+        am.tasd(combinations=[("category", "sentiment")])
+
+
+def _signatures(ag):
+    rep = ag.report(bootstrap=20)
+    return {key: rep.signature(key) for key, _ in rep.measures()}
+
+
+def test_signatures_are_the_same_for_the_same_inputs_and_change_with_every_option(monkeypatch):
+    data = {"A": {0: A_ASTE, 1: []}, "B": {0: B_ASTE, 1: []}}
+    text = {name: {i: [tuple(e[0] if isinstance(e, tuple) else e for e in t) for t in units]
+                   for i, units in items.items()} for name, items in data.items()}       # spans as text only
+    first, again = (_signatures(am.Agreement(data, am.aste())) for _ in range(2))
+    assert first == again and len(set(first.values())) == len(first)                  # one per measure
+    assert first["exact_f1"] == ("preset=aste|measure=exact_f1|match=exact|offsets=yes|norm=none|ci=percentile|"
+                                 f"agreemint={am.__version__}")
+
+    def sig(key="exact_f1", scheme=None, source=data, **options):
+        options.setdefault("bootstrap", 20)
+        return am.Agreement(source, scheme or am.aste(), **options).report().signature(key)
+
+    base = sig()
+    changed = [sig(scheme=am.aste().with_(name="mine")),                               # preset
+               sig("detection_f1"),                                                    # measure
+               sig(source=text),                                                       # offsets
+               sig(bootstrap=0), sig(ci_method="bca"), sig(confidence=0.9)]            # interval
+    assert base not in changed and len(set(changed)) == len(changed)
+    assert sig("lenient_f1") != sig("lenient_f1", min_overlap=0.5)                    # matching rule
+    assert sig(source=text) != sig(source=text, scheme=am.aste(case_sensitive=True))   # normaliser
+    assert "orient=directed" in sig(scheme=am.relations(), source={"A": {1: []}, "B": {1: []}})
+    assert "orient=symmetric" in sig(scheme=am.relations(directed=False), source={"A": {1: []}, "B": {1: []}})
+    ratings, order = {"A": {1: "lo", 2: "mid", 3: "hi"}, "B": {1: "lo", 2: "hi", 3: "hi"}}, ["lo", "mid", "hi"]
+    assert (sig("cohen_kappa", am.labels(), ratings) != sig("cohen_kappa", am.labels(order=order), ratings)
+            != sig("weighted_kappa_quadratic", am.labels(order=order), ratings))       # scale and metric
+    monkeypatch.setattr("agreemint.signature.__version__", "9.9.9")
+    assert sig().endswith("agreemint=9.9.9")                                           # package version
+
+
+def test_the_headline_comes_first_in_every_format():
+    data = {"A": {0: A_ASTE, 1: []}, "B": {0: B_ASTE, 1: []}, "C": {0: A_ASTE}}
+    pd = pytest.importorskip("pandas")
+    for scheme, headline, name in ((am.aste(), "exact_f1", "exact-tuple F1"),
+                                   (am.aste(headline="lenient_f1"), "lenient_f1", "lenient F1")):
+        rep = am.Agreement(data, scheme, bootstrap=20).report()
+        assert rep.measures()[0] == (headline, "headline")
+        assert all(role == "diagnostic" for _, role in rep.measures()[1:])
+        lines = str(rep).splitlines()
+        assert lines[1] == f"headline: {headline} ({name})" and lines[2] == f"signature: {rep.signature(headline)}"
+        assert lines[lines.index(next(x for x in lines if x.startswith("mean over pairs"))) + 1].startswith(headline)
+        assert rep.table()[0][2] == name
+        assert rep.to_markdown().splitlines()[0].startswith(f"| pair | items | {name} |")
+        assert f"pair & items & {name} &" in rep.to_latex()
+        assert rep.to_markdown().split("Signatures:")[1].strip().startswith(f"- {name}: `{rep.signature(headline)}`")
+        assert list(rep.to_dict()["measures"])[0] == headline
+        assert rep.to_dict()["measures"][headline]["signature"] == rep.signature(headline)
+        frame = rep.to_frame()
+        assert frame.iloc[0].role == "headline" and frame.iloc[0].measure == headline
+        assert (frame.signature != "").all()                                        # a signature on every number
+    assert isinstance(frame, pd.DataFrame)
+
+
+def test_the_report_gives_the_agreement_on_each_label_in_every_format():
+    data = {"A": {0: A_ASTE, 1: []}, "B": {0: B_ASTE, 1: []}, "C": {0: A_ASTE}}
+    ag = am.Agreement(data, am.aste(), bootstrap=50)
+    rep, per_label = ag.report(), ag.per_label()
+    assert list(rep.labels) == list(per_label) == ["negative", "neutral", "positive"]
+    for label, m in per_label.items():
+        assert dict(rep.labels[label]) == dict(m)
+    neutral = per_label["neutral"].specific_agreement                                # 2/3 on average
+    assert f"neutral    {neutral:.3f}" in str(rep).split("per label")[1]
+    assert "| label | specific agreement [" in rep.to_markdown() and f"| neutral | {neutral:.3f} [" in rep.to_markdown()
+    assert "label & specific agreement$^{" in rep.to_latex()
+    assert rep.label_table()[2][0] == "neutral" and rep.label_table()[2][1].startswith(f"{neutral:.3f}")
+    d = json.loads(json.dumps(rep.to_dict()))
+    assert d["per_label"]["neutral"]["specific_agreement"]["value"] == pytest.approx(neutral)
+    assert d["per_label"]["neutral"]["units"] == per_label["neutral"].units
+    pd = pytest.importorskip("pandas")
+    frame = rep.to_frame()
+    rows = frame[(frame.measure == "specific_agreement") & (frame.label == "neutral")]
+    assert len(rows) == 1 and rows.value.iloc[0] == pytest.approx(neutral)
+    assert rows.ci_low.iloc[0] == pytest.approx(per_label["neutral"].specific_agreement_ci[0])
+    html = ag.audit()
+    labels = html[html.index("Agreement per label"):]
+    assert f'<span title="{neutral:.4f}">{neutral:.2f}</span>' in labels.split("</table>")[0]   # the audit page
+    assert am.Agreement({"A": {0: ["x"]}, "B": {0: ["x"]}}, am.ate(), bootstrap=0).report().labels is None
+    assert isinstance(pd.DataFrame(), pd.DataFrame)
 
 
 def test_report_tables_print_zero_without_a_sign_and_refuse_unknown_measures():
@@ -518,7 +788,7 @@ def test_report_tables_print_zero_without_a_sign_and_refuse_unknown_measures():
 
 def test_methods_paragraph_with_braces_in_names():
     ag = am.Agreement({"a{1}": dict(enumerate("xyxyxyxy")), "b{}": dict(enumerate("xyxxxyyy"))}, bootstrap=0)
-    assert ag.report().methods().endswith("The Cohen's kappa between a{1} and b{} is 0.500.")
+    assert "The Cohen's kappa between a{1} and b{} is 0.500." in ag.report().methods()
 
 
 def test_methods_paragraph_names_the_rating():
@@ -526,6 +796,18 @@ def test_methods_paragraph_names_the_rating():
     text = am.Agreement(data, am.dimaste(), bootstrap=0).report().methods()
     assert ("units identified by aspect and opinion, with the valence-arousal rating compared on units both "
             "annotators marked.") in text
+
+
+def test_methods_paragraph_says_how_spans_without_offsets_match():
+    data = {"A": {1: [("the pizza", "great", "positive")]}, "B": {1: [("pizza", "great", "positive")]}}
+    text = am.Agreement(data, am.aste(), bootstrap=0).report().methods()
+    assert "by their text, after collapsing spacing and ignoring case" in text
+    assert "without offsets, one span must contain the other." in text
+    scheme = am.aste(normalizers=("whitespace", "case", "articles"))
+    ag = am.Agreement(data, scheme, bootstrap=0, lenient="overlap", texts={1: "the pizza was great"})
+    text = ag.report().methods()
+    assert "removing a leading article" in text and "or end where the other starts" in text
+    assert "unless both occur exactly once in the item text, where their positions must overlap" in text
 
 
 def test_a_field_holding_a_list_is_an_annotation_error():

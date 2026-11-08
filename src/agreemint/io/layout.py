@@ -219,8 +219,12 @@ def guess_layout(source, scheme=None, *, format: str | None = None, record: str 
         taken.add(text)
     fields = {}
     span_fields = [f for f in scheme.fields if f in scheme.spans]
+    # Names are resolved as read resolves them (the field's own name, then its alias); the other names researchers use
+    # are guessed only for the fields that finds nothing for.
+    resolved, resolve_notes = scheme.resolve_keys(k for k in unit_keys if k not in taken)
+    notes += resolve_notes
     for field in scheme.fields:
-        found = _find(unit_keys, _names(field, scheme), taken)
+        found = resolved.get(field) or _find(unit_keys, _names(field, scheme), taken | set(resolved.values()))
         if field in scheme.spans:
             start, end = _span_offsets(unit_keys, field, taken | {found}, alone=len(span_fields) == 1)
             if found is not None or start is not None:

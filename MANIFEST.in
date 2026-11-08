@@ -2,3 +2,4 @@ include CITATION.cff
 recursive-include tests *.py
 recursive-include tests/data *
 recursive-include examples *.py
+include CHANGELOG.md

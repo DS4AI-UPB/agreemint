@@ -87,6 +87,61 @@ def test_nested_json_units_with_null_target():
     assert m.detection_f1 == pytest.approx(2 / 3)                     # pizza == Pizza; the NULL one is extra
 
 
+def test_nested_units_resolve_field_names_as_long_rows_do():
+    records = [{"id": 1, "annotator": "a", "units": [{"aspect": "pizza", "sentiment": "pos"}]},
+               {"id": 1, "annotator": "b", "units": [{"aspect": "pizza", "polarity": "neg", "sentiment": "pos"}]}]
+    data = io.read(records, am.atsa(), units="units")
+    assert data.layout == "nested" and data.fields == {"aspect": "aspect", "polarity": ["sentiment", "polarity"]}
+    assert data.notes == ["polarity: read from 'polarity'; the alias 'sentiment' is ignored"]       # b's unit
+    ag = am.Agreement(data, am.atsa(), bootstrap=0)
+    assert ag.pair("a", "b").label_agreement_matched == 0.0              # b's own polarity wins over its alias
+    two = [{"id": 1, "annotator": "a", "units": [{"target": "pizza", "aspect_term": "pizza", "polarity": "pos"}]}]
+    with pytest.raises(am.errors.ReadError, match="'aspect_term' and 'target'"):
+        io.read(two, am.atsa(), units="units")
+
+
+def test_records_that_leave_out_empty_fields_are_read_field_by_field():
+    # JSON records name only the fields they fill in: each set of keys is looked up on its own, so a field missing
+    # from the first record is still read from the others, under its own name or an alias.
+    records = [{"id": 1, "annotator": "ana", "aspect": "food", "polarity": "pos"},
+               {"id": 1, "annotator": "ion", "aspect": "food", "opinion": "great", "sentiment": "pos"},
+               {"id": 2, "annotator": "ana", "aspect": "wine", "opinion": "cold", "polarity": "neg"}]
+    data = io.read(records, am.aste())
+    assert data["ion"][1] == [{"aspect": "food", "opinion": "great", "polarity": "pos"}]
+    assert data["ana"][2] == [{"aspect": "wine", "opinion": "cold", "polarity": "neg"}]
+    assert data.fields["polarity"] == ["polarity", "sentiment"]               # every name the field was read from
+    assert "polarity <- 'polarity' or 'sentiment'" in str(data.summary)
+    nested = [{"id": 1, "annotator": "ana", "units": [{"aspect": "food", "stance": "pos"},
+                                                     {"aspect": "wine", "opinion": "cold", "stance": "neg"}]}]
+    units = io.read(nested, am.aste(), units="units", fields={"polarity": "stance"})["ana"][1]
+    assert units == [{"aspect": "food", "polarity": "pos"}, {"aspect": "wine", "opinion": "cold", "polarity": "neg"}]
+
+
+def test_read_summary_says_what_was_read_and_how_units_are_compared(tmp_path):
+    path = tmp_path / "long.csv"
+    path.write_text("id,annotator,text,aspect,sentiment\n"
+                    "1,ana,The pizza was great,pizza,pos\n1,ana,The pizza was great,crust,neg\n"
+                    "1,ion,The pizza was great,the pizza,pos\n2,ana,Nice wine,wine,pos\n2,ion,Nice wine,,\n")
+    data = io.read(str(path), am.atsa(), item="id", text="text")
+    summary = data.summary
+    assert summary.annotators == ["ana", "ion"] and summary.items == 2
+    assert summary.units == {"mean": 1.0, "min": 0, "max": 2}                 # 2 + 1 units by ana, 1 + 0 by ion
+    assert summary.layout == "long" and summary.fields == {"aspect": "aspect", "polarity": "sentiment"}
+    assert "units per item: mean 1.00, min 0, max 2" in str(summary)
+    ag = am.Agreement(data, am.atsa(), bootstrap=0)
+    assert ag.texts == {"1": "The pizza was great", "2": "Nice wine"}
+    # "pizza" and "wine" occur once in their text; "crust" not at all, and "the pizza" only with a capital
+    assert ag.summary.comparison == {"match": "exact; lenient F1: containment", "offsets": "no",
+                                     "norm": "whitespace+case", "anchored": (2, 4)}
+    assert "compared: match exact; lenient F1: containment, offsets no, normaliser whitespace+case, 2 of 4 units " \
+           "anchored in the item text" in str(ag.summary)
+    assert ag.summary.to_dict()["comparison"]["anchored"] == {"units": 2, "of": 4}
+    assert ag.report().to_dict()["read"]["layout"] == "long"
+    spans = io.read(FMT / "triplets_long.csv", am.aste(), item="sentence_id", annotator="coder",
+                    fields={"aspect": ["aspect", "aspect_from", "aspect_to"], "polarity": "sentiment"})
+    assert spans.fields["aspect"] == ("aspect", "aspect_from", "aspect_to")     # a span as a list is one span
+
+
 def test_cells_holding_json_or_compact_strings():
     rows = [{"who": "a", "id": 1, "ann": '[["pizza", "great", "positive"]]'},
             {"who": "b", "id": 1, "ann": '[["pizza", "great", "negative"]]'}]
@@ -174,7 +229,7 @@ def test_label_studio_relation_direction_and_label():
     assert data["ion"][1][0]["head"]["text"] == "Maria"               # drawn from the second region to the first
     m = am.Agreement(data, am.relations(), bootstrap=0).pair("ana", "ion")
     assert m.detection_f1 == 1.0 and m.label_agreement_matched == 0.0
-    assert m.label_agreement_ignoring_direction == 1.0
+    assert m.relation_agreement == 1.0 and m.direction_agreement == 0.0
 
 
 def test_label_studio_bidirectional_relations_match_however_they_were_drawn():
@@ -384,6 +439,117 @@ def test_brat_directories():
     assert ents._rows["ana"]["doc2"][1]["entity"].end == 20            # discontinuous: outer bounds
     rels = am.Agreement.read(src, am.relations(), bootstrap=0).pair("ana", "ion")
     assert rels.detection_f1 == 1.0 and rels.label_agreement_matched == 0.0
+
+
+def test_relation_agreement_given_the_arguments_on_brat_files():
+    # ana and ion link pizza-service with different types, pasta-chef in opposite directions, and only ana links
+    # pizza-pasta
+    ag = am.Agreement.read({"ana": FMT / "brat_relations_ana", "ion": FMT / "brat_relations_ion"}, am.relations(),
+                           bootstrap=0)
+    m = ag.pair("ana", "ion")
+    assert m.argument_pair_f1 == pytest.approx(2 * 2 / (3 + 2))      # 2 pairs both linked, of 3 and 2
+    assert m.relation_agreement == 0.5 and m.relation_pairs == 2     # served_by / located_in, made_by / made_by
+    assert m.direction_agreement == 0.0 and m.direction_pairs == 1   # made_by, flipped
+    assert m.pairs_only_one == 1 and m.exact_f1 == 0.0
+    rep = ag.report()
+    assert [k for k, _ in rep.measures()][:7] == ["exact_f1", "argument_pair_f1", "relation_agreement",
+                                                 "relation_kappa", "relation_pairs", "direction_agreement",
+                                                 "pairs_only_one"]
+    html = ag.audit()
+    listed = html[html.index("Argument pairs linked by one annotator"):html.index("Disagreements to adjudicate")]
+    assert "ana vs ion: argument pairs linked by one annotator (1)" in listed
+    assert "<td>near</td><td>ana</td>" in listed and "pasta" in listed
+
+
+def _round_trip(data, scheme, tmp_path):
+    """The data written by convert's writer and read back."""
+    path = io.write(data, tmp_path / "converted.csv", scheme)
+    return io.read(str(path), scheme)
+
+
+def test_acos_tsv_files(tmp_path):
+    files = {"ana": FMT / "acos_ana.tsv", "ion": FMT / "acos_ion.tsv"}
+    data = io.read(files, am.acos())
+    review, wait = "the pasta was great but the service was slow .", "ca n' t wait to come back ."
+    assert data.layout == "acos tsv, one file per annotator" and data.texts[wait] == wait
+    assert data["ana"][review] == [(("pasta", 4, 9), "food#quality", "positive", ("great", 14, 19)),
+                                   (("the service", 24, 35), "service#general", "negative", ("slow", 40, 44))]
+    assert data["ana"][wait] == [(None, "restaurant#general", "positive", None)]       # -1,-1 is NULL
+    assert data["ion"][wait] == [(None, "restaurant#general", "positive", ("wait", 8, 12))]
+    m = am.Agreement(data, am.acos(), bootstrap=0).pair("ana", "ion")
+    assert m.detection_f1 == m.exact_f1 == pytest.approx(2 / 6)                  # only the pasta quadruple
+    back = am.Agreement(_round_trip(data, am.acos(), tmp_path), am.acos(), bootstrap=0).pair("ana", "ion")
+    assert back.exact_f1 == m.exact_f1 and back.detection_f1 == m.detection_f1
+    (tmp_path / "bad.tsv").write_text("the pasta was great .\t1,2 FOOD#QUALITY 2 3,4\nthe wine .\t9,12 X 2 1,2\n")
+    with pytest.raises(am.errors.ReadError, match="line 2: a token index is outside the 3 tokens"):
+        io.read(str(tmp_path / "bad.tsv"), am.acos())
+
+
+def test_uima_cas_xmi_files(tmp_path):
+    pytest.importorskip("cassis")
+    files = {"ana": FMT / "xmi" / "ana" / "review.xmi", "ion": FMT / "xmi" / "ion" / "review.xmi"}
+    data = io.read(files, am.atsa())                 # the only span layer used, with its only feature
+    first, second = "The pizza was great.", "The service was slow and the wine was cheap."
+    assert data.layout == "uima xmi, one file per annotator"
+    assert data["ana"] == {first: [(("pizza", 4, 9), "positive")],
+                           second: [(("service", 25, 32), "negative"), (("wine", 50, 54), "positive")]}
+    assert data["ion"][second] == [(("service", 25, 32), "neutral")]
+    assert io.read(files, am.atsa(), layer="Aspect|polarity") == data                 # the layer, chosen explicitly
+    assert io.read(files, am.ate(), layer="webanno.custom.Aspect")["ion"][first] == [("pizza", 4, 9)]
+    with pytest.raises(am.errors.ReadError, match="layer="):
+        io.read(files, am.atsa(), layer="Sentiment")
+    m = am.Agreement(data, am.atsa(), bootstrap=0).pair("ana", "ion")
+    assert m.detection_f1 == pytest.approx(4 / 5) and m.exact_f1 == pytest.approx(2 / 5)
+    back = am.Agreement(_round_trip(data, am.atsa(), tmp_path), am.atsa(), bootstrap=0).pair("ana", "ion")
+    assert back.exact_f1 == m.exact_f1
+    lone = tmp_path / "lone"
+    lone.mkdir()
+    (lone / "review.xmi").write_bytes(files["ana"].read_bytes())
+    with pytest.raises(am.errors.ReadError, match="TypeSystem.xml"):
+        io.read(str(lone / "review.xmi"), am.atsa())
+
+
+def test_uima_cas_xmi_span_belongs_to_the_sentence_it_starts_in(tmp_path):
+    pytest.importorskip("cassis")
+    (tmp_path / "TypeSystem.xml").write_bytes((FMT / "xmi" / "ana" / "TypeSystem.xml").read_bytes())
+    text = "Good bread. The service was slow. The wine was cheap."
+    xmi = (FMT / "xmi" / "ana" / "review.xmi").read_text()
+    head, _, rest = xmi.partition('  <type:Sentence')
+    body = ('  <type:Sentence xmi:id="2" sofa="1" begin="0" end="11"/>\n'
+            '  <type:Sentence xmi:id="3" sofa="1" begin="12" end="33"/>\n'
+            '  <type:Sentence xmi:id="7" sofa="1" begin="34" end="53"/>\n'
+            '  <custom:Aspect xmi:id="4" sofa="1" begin="5" end="10" polarity="positive"/>\n'
+            '  <custom:Aspect xmi:id="5" sofa="1" begin="28" end="42" polarity="negative"/>\n'
+            f'  <cas:Sofa xmi:id="1" sofaNum="1" sofaID="_InitialView" sofaString="{text}"/>\n'
+            '  <cas:View sofa="1" members="2 3 7 4 5"/>\n</xmi:XMI>\n')
+    (tmp_path / "review.xmi").write_text(head + body)
+    data = io.read(str(tmp_path / "review.xmi"), am.atsa())
+    sentences = data["review"]
+    assert sentences["The service was slow."] == [(("slow. The wine", 28, 42), "negative")]   # crosses into the next
+    assert sentences["The wine was cheap."] == []
+
+
+def test_brat_events_and_attributes(tmp_path):
+    events = am.tuples(["trigger", "event", "argument", "role", "negation"], label="role",
+                       spans=["trigger", "argument"], attributes=["event", "negation"], name="events")
+    folders = {"ana": FMT / "brat_events_ana", "ion": FMT / "brat_events_ion"}
+    data = io.read(folders, events)
+    served, pizza, maria = ("served", 14, 20), ("pizza", 4, 9), ("Maria", 24, 29)
+    assert data["ana"]["doc"] == [
+        {"trigger": served, "event": "Serve", "negation": True, "argument": pizza, "role": "Theme"},
+        {"trigger": served, "event": "Serve", "negation": True, "argument": maria, "role": "Agent"}]
+    assert data["ion"]["doc"][1] == {"trigger": served, "event": "Serve", "argument": maria, "role": "Theme"}  # Theme2
+    m = am.Agreement(data, events, bootstrap=0).pair("ana", "ion")
+    assert m.detection_f1 == 1.0 and m.label_agreement_matched == 0.5            # Agent / Theme on Maria
+    assert m.negation_agreement == 0.0 and m.event_agreement == 1.0
+    assert m.value_set_f1 == {"trigger": 1.0, "argument": 1.0}          # a field named argument is a field like any
+    certainty = am.tuples(["entity", "type", "certainty"], label="type", spans=["entity"], attributes=["certainty"])
+    entities = io.read(folders, certainty)                      # attributes on entities; triggers are not entities
+    assert entities["ana"]["doc"] == [{"entity": pizza, "type": "Food", "certainty": "High"},
+                                      {"entity": maria, "type": "Person"}]
+    assert am.Agreement(entities, certainty, bootstrap=0).pair("ana", "ion").certainty_agreement == 0.0
+    back = am.Agreement(_round_trip(data, events, tmp_path), events, bootstrap=0).pair("ana", "ion")
+    assert back.label_agreement_matched == 0.5 and back.negation_agreement == 0.0
 
 
 def test_discontinuous_brat_entities_warn():
@@ -689,7 +855,8 @@ def test_acat_json_files():
     quads = _one(DATA / "06_asqp_quads.json", am.asqp(), item="text", units="quads")
     changed = {k: [[q[0], q[1], "neutral", q[3]] for q in v] for k, v in quads.items()}
     m = am.Agreement({"A": quads, "B": changed}, am.asqp(), bootstrap=0).pair("A", "B")
-    assert m.detection_f1 == 1.0 and m.element_f1["polarity"] == 0.0
+    assert m.detection_f1 == 1.0 and m.label_agreement_matched == 0.0
+    assert m.value_set_f1 == {"aspect": 1.0, "category": 1.0, "opinion": 1.0}
     ate = _one(DATA / "05_ate_terms.json", am.ate(), item="text", units="aspects")
     assert am.Agreement({"A": ate, "B": ate}, am.ate(), bootstrap=0).span_modes == {"aspect": "text"}
     rels = _one(DATA / "08_re_relations.json", am.relations(), item="text", units="relations")

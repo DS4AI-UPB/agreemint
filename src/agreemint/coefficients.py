@@ -340,8 +340,11 @@ def _metric_distance(values: list, level: str) -> np.ndarray:
     if level == "interval":
         return diff ** 2
     total = x[:, None] + x[None, :]
-    with np.errstate(divide="ignore", invalid="ignore"):
-        return np.where(total == 0, 0.0, (diff / total) ** 2)
+    if (total == 0).any():
+        # The ratio distance ((a - b) / (a + b))^2 is undefined when a + b = 0: a ratio scale has a true zero and
+        # positive values.
+        raise errors.ratio_needs_positive([v for v in values if float(v) <= 0])
+    return (diff / total) ** 2
 
 
 def _distance(level: str, values: list, marginals: np.ndarray) -> np.ndarray:

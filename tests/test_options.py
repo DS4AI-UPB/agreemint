@@ -69,9 +69,18 @@ def test_every_measure_gets_an_interval_on_request():
                 "krippendorff_alpha"):
         lo, hi = m[f"{key}_ci"]
         assert lo <= m[key] <= hi, key
-    assert set(m.element_f1_ci) == set(m.element_f1) == {"entity", "type"}
+    assert set(m.conditional_agreement_ci) == set(m.conditional_agreement) == {"entity", "type"}
     with pytest.raises(am.errors.OptionError, match="intervals"):
         am.Agreement(data, am.spans(), intervals="some")
+
+
+def test_exact_f1_headline_of_a_presence_task_gets_its_interval():
+    # Open presence tasks have no kappa; the headline may still be set to exact-tuple F1 (equal to detection F1).
+    a, b = [("pizza", 4, 9)], [("pizza", 4, 9), ("wine", 14, 18)]
+    ag = am.Agreement({"A": {1: a, 2: b}, "B": {1: b, 2: a}}, am.ate(headline="exact_f1"), bootstrap=50)
+    m = ag.pair("A", "B")
+    assert m.score == m.exact_f1 == m.detection_f1 and "score_ci" in m and "cohen_kappa" not in m
+    assert [k for k, _ in ag.report().measures()][:2] == ["exact_f1", "detection_f1"]
 
 
 def test_weighted_kappa_interval_for_ordinal_labels():
@@ -183,18 +192,20 @@ def test_span_overlap_threshold_with_offsets():
 
 def test_span_overlap_threshold_with_text():
     p, q = Span("the pizza"), Span("pizza place")                        # 1 shared of 3 tokens
-    assert p.overlaps(q, "text")
-    assert not p.overlaps(q, "text", min_overlap=0.5)
+    assert not p.overlaps(q, "text") and p.overlaps(q, "text", rule="overlap")
+    assert not p.overlaps(q, "text", min_overlap=0.5, rule="overlap")
     assert Span("the thin pizza").overlaps(Span("thin pizza"), "text", min_overlap=0.6)   # 2 of 3 tokens
 
 
-# Without offsets, two spans overlap only if their words could overlap in the text: one inside the other, or the
-# end of one being the start of the other.
-@pytest.mark.parametrize("x,y,overlap", [
-    ("the pizza", "pizza", True), ("thin crust pizza", "crust pizza", True),
-    ("great thin crust", "thin crust pizza", True), ("the pizza", "the service", False), ("pizza", "wine", False)])
-def test_text_spans_overlap_only_where_they_could_in_the_text(x, y, overlap):
-    assert Span(x).overlaps(Span(y), "text") is overlap
+# Without offsets, two spans match leniently if one contains the other or, with rule="overlap", also if the end of
+# one is the start of the other; spans that only share a word elsewhere never do.
+@pytest.mark.parametrize("x,y,contains,overlap", [
+    ("the pizza", "pizza", True, True), ("thin crust pizza", "crust pizza", True, True),
+    ("great thin crust", "thin crust pizza", False, True), ("the pizza", "the service", False, False),
+    ("pizza", "wine", False, False)])
+def test_text_spans_overlap_only_where_they_could_in_the_text(x, y, contains, overlap):
+    assert Span(x).overlaps(Span(y), "text") is contains
+    assert Span(x).overlaps(Span(y), "text", rule="overlap") is overlap
 
 
 def test_min_overlap_changes_lenient_f1_only():
@@ -259,7 +270,7 @@ def test_mean_interval_matches_explicit_resampling_of_items(metric):
         for row in counts.astype(int):
             data = {a: {f"{item}#{k}": SPANS[a][item] for item, times in zip(items, row) if item in SPANS[a]
                         for k in range(times)} for a in SPANS}
-            again = am.Agreement(data, am.spans())
+            again = am.Agreement(data, am.spans(), min_shared=0)
             expected.append(again.score() if metric == "score" else
                             again.f1() if metric == "detection_f1" else again.cohen())
     m = ag.mean_interval(metric, bootstrap=rounds)
@@ -293,15 +304,18 @@ def test_counts_below_their_least_value_are_errors():
         am.Agreement(two, am.spans()).mean_interval(annotators="sampled")
 
 
-def test_mean_interval_of_lenient_and_element_f1():
+def test_mean_interval_of_lenient_and_per_field_measures():
     ag = am.Agreement(SPANS, am.spans())
     lenient = ag.mean_interval("lenient_f1")
     assert lenient.lenient_f1 == pytest.approx(ag.f1(kind="lenient"))
     lo, hi = lenient.lenient_f1_ci
     assert lo <= lenient.lenient_f1 <= hi
-    elements = ag.mean_interval("element_f1", bootstrap=200)
-    assert elements.element_f1 == pytest.approx(ag.element_f1())
-    assert set(elements.element_f1_ci) == {"entity", "type"}
+    fields = ag.mean_interval("conditional_agreement", bootstrap=200)
+    assert fields.conditional_agreement == pytest.approx(
+        {f: m.conditional_agreement for f, m in ag.conditional_agreement().items()})
+    assert set(fields.conditional_agreement_ci) == {"entity", "type"}
+    with pytest.raises(am.errors.OptionError, match="value_set_f1"):
+        ag.value_set_f1()                                                    # one identity field: detection F1
 
 
 def test_sampled_annotators_widen_the_mean_interval():
@@ -311,3 +325,112 @@ def test_sampled_annotators_widen_the_mean_interval():
     assert sampled.score_ci[1] - sampled.score_ci[0] > fixed.score_ci[1] - fixed.score_ci[0]
     with pytest.raises(am.errors.OptionError, match="BCa"):
         am.Agreement(_spans(3), am.spans(), ci_method="bca").mean_interval(annotators="sampled")
+
+
+# ------------------------------------------------------------------------------------- lenient matching without offsets
+SERVICE = "The service was slow and the service charge was steep"
+
+
+def _lenient(x, y, **options):
+    options.setdefault("bootstrap", 0)
+    return am.Agreement({"A": {1: [x]}, "B": {1: [y]}}, am.ate(), **options).pair("A", "B").lenient_f1
+
+
+def test_spans_found_once_in_the_item_text_are_matched_by_their_offsets():
+    texts = {1: SERVICE}
+    assert _lenient("The service", "service charge", texts=texts) == 0.0   # both anchored, no overlap
+    assert _lenient("the service", "service charge", texts=texts) == 1.0   # both anchored, overlapping
+    assert _lenient("service", "the service", texts=texts) == 1.0          # "service" occurs twice: containment
+    assert _lenient("the service", "service charge") == 0.0                # without the text: containment only
+    assert _lenient("the service", "service") == 1.0
+    assert _lenient("the service", "service charge", lenient="overlap") == 1.0
+    ag = am.Agreement({"A": {1: ["service"]}, "B": {1: ["the service"]}}, am.ate(), texts=texts, bootstrap=0)
+    assert ag.anchoring() == {"anchored_units": 1, "text_units": 2}        # the units that could be anchored
+    signature = ag.report().signature("lenient_f1")
+    assert "match=lenient:containment|offsets=anchored|norm=whitespace+case" in signature
+    overlap = am.Agreement({"A": {1: ["x"]}, "B": {1: ["x"]}}, am.ate(), lenient="overlap", bootstrap=0)
+    assert "match=lenient:overlap|offsets=no" in overlap.report().signature("lenient_f1")
+    with pytest.raises(am.errors.OptionError, match="lenient"):
+        am.Agreement({"A": {1: ["x"]}, "B": {1: ["x"]}}, am.ate(), lenient="partial")
+
+
+# ------------------------------------------------------------------------------------- equivalent spans
+def _exact(x, y, scheme=None, **options):
+    data = {"A": {1: [x]}, "B": {1: [y]}}
+    return am.Agreement(data, scheme or am.ate(), bootstrap=0, **options).pair("A", "B").exact_f1
+
+
+def _no_brand(text):
+    return text.replace("™", "")
+
+
+def test_normalisers_make_equivalent_spans_match_exactly():
+    articles = am.ate(normalizers=("whitespace", "case", "articles"))
+    assert _exact("the service", "service") == 0.0
+    assert _exact("the service", "service", articles) == 1.0                  # only with the article normaliser
+    assert _exact("An  Appetizer", "appetizer", articles) == 1.0
+    assert _exact("the", "the", articles) == 1.0                                # a lone article stays
+    punctuation = am.ate(normalizers=("whitespace", "case", "punctuation"))
+    assert _exact("pizza!", "pizza") == 0.0 and _exact("pizza!", "Pizza", punctuation) == 1.0
+    assert _exact("crust (thin)", "crust thin", punctuation) == 1.0
+    words = am.ate(normalizers=("articles",), articles=("le", "la"))           # a word list of one's own
+    assert _exact("la pizza", "pizza", words) == 1.0 and _exact("the pizza", "pizza", words) == 0.0
+    custom = am.ate(normalizers=("whitespace", _no_brand))
+    assert _exact("Pizza™", "Pizza", custom) == 1.0 and _exact("Pizza", "pizza", custom) == 0.0   # no case folding
+    signature = am.Agreement({"A": {1: ["x"]}, "B": {1: ["x"]}}, custom).report().signature("exact_f1")
+    assert "norm=whitespace+custom:test_options._no_brand|" in signature
+    assert "norm=whitespace+case+articles|" in am.Agreement({"A": {1: ["x"]}, "B": {1: ["x"]}},
+                                                            articles).report().signature("exact_f1")
+    with pytest.raises(am.errors.OptionError, match="normalizer"):
+        am.ate(normalizers=("stemming",))
+
+
+def test_alternative_spans_match_if_any_alternative_does():
+    service = {"text": "service", "alternatives": ["the service", "service staff"]}
+    assert _exact(service, "the service") == 1.0                               # exact: any alternative
+    assert _exact(service, "staff") == 0.0
+    a = [(service, "negative")]
+    data = {"A": {1: a}, "B": {1: [("the service", "negative")]}, "C": {1: [("service staff", "positive")]}}
+    ag = am.Agreement(data, am.atsa(), bootstrap=0)
+    assert ag.pair("A", "B").exact_f1 == 1.0 and ag.pair("A", "C").detection_f1 == 1.0
+    with_offsets = {"A": {1: [{"text": "service", "start": 4, "end": 11, "alternatives": [(0, 11)]}]},
+                    "B": {1: [("The service", 0, 11)]}}
+    assert am.Agreement(with_offsets, am.ate(), bootstrap=0).pair("A", "B").exact_f1 == 1.0
+    lenient = {"A": {1: [{"text": "slow", "alternatives": ["very slow service"]}]}, "B": {1: ["slow service"]}}
+    m = am.Agreement(lenient, am.ate(), bootstrap=0).pair("A", "B")
+    assert m.exact_f1 == 0.0 and m.lenient_f1 == 1.0                          # an alternative contains the other
+
+
+def test_two_tokenisations_of_one_sentence_give_the_same_character_offsets():
+    from agreemint.text import align_tokens, token_span
+    text = "The pizza's crust wasn't great."
+    a = ["The", "pizza", "'s", "crust", "was", "n't", "great", "."]
+    b = ["The", "pizza's", "crust", "wasn't", "great."]
+    assert token_span(text, a, 3, 4) == token_span(text, b, 2, 3) == ("crust", 12, 17)
+    assert align_tokens(text, a)[1:3] == [(4, 9), (9, 11)] and align_tokens(text, b)[1] == (4, 11)
+    with pytest.raises(am.errors.SpanError, match="not found"):
+        align_tokens(text, ["The", "crust", "pizza"])                          # out of order
+    records = [{"id": 1, "annotator": "ana", "text": text, "tokens": a, "tags": ["O"] * 3 + ["B"] + ["O"] * 4},
+               {"id": 1, "annotator": "ion", "text": text, "tokens": b, "tags": ["O", "O", "B", "O", "O"]}]
+    data = am.read(records, am.ate(), item="id", tags=("tokens", "tags"), text="text")
+    assert data["ana"][1] == data["ion"][1] == [("crust", 12, 17)]
+    assert am.Agreement(data, am.ate(), bootstrap=0).pair("ana", "ion").exact_f1 == 1.0
+
+
+def test_the_range_sweep_finds_every_pair_of_spans_that_can_overlap():
+    from agreemint.compare import overlapping_ranges
+    rng = random.Random(9)
+    for _ in range(200):
+        def ranges(n):
+            out = []
+            for _ in range(n):
+                start = rng.randint(0, 30)
+                out.append(None if rng.random() < 0.1 else (start, start + rng.choice([0, 1, 2, 5, 9])))
+            return out
+        left, right = ranges(rng.randint(0, 12)), ranges(rng.randint(0, 12))
+        found = overlapping_ranges(left, right)
+        for i, x in enumerate(left):
+            for j, y in enumerate(right):
+                can = (x is None and y is None) or (x is not None and y is not None and (
+                    Span(None, *x).overlaps(Span(None, *y), "offsets")))
+                assert not can or j in found[i], (x, y)

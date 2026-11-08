@@ -15,7 +15,7 @@ Examples
 >>> ag.f1(), ag.pair("A", "B").label_agreement_matched
 (1.0, 0.0)
 """
-from . import coefficients, colors, errors, io, schemes
+from . import coefficients, colors, errors, io, schemes, text
 from .agreement import Agreement
 from .coefficients import (bennett_s, cohen_kappa, f1, fleiss_kappa, gwet_ac1, krippendorff_alpha, macro_f1,
                            observed_agreement, scott_pi)
@@ -34,6 +34,6 @@ __all__ = [
     "dimasr", "dimaste", "dimasqp",
     "cohen_kappa", "scott_pi", "bennett_s", "gwet_ac1", "fleiss_kappa", "krippendorff_alpha",
     "observed_agreement", "f1", "macro_f1",
-    "read", "peek", "set_colors", "reset_colors", "coefficients", "colors", "schemes", "io",
+    "read", "peek", "set_colors", "reset_colors", "coefficients", "colors", "schemes", "io", "text",
     "errors", "AgreemintError", "__version__",
 ]

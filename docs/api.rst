@@ -10,7 +10,26 @@ Agreement
 .. autoclass:: agreemint.Metrics
 
 .. autoclass:: agreemint.Report
-   :members: scheme, to_dict, to_frame, table, to_markdown, to_latex, methods
+   :members: scheme, headline, measures, field_measures, fields, signature, to_dict, to_frame, table, field_table,
+             label_table, to_markdown, to_latex, methods
+
+Signatures and the read summary
+-------------------------------
+
+.. automodule:: agreemint.signature
+   :no-members:
+
+.. autofunction:: agreemint.signature.signature
+
+.. autoclass:: agreemint.summary.ReadSummary
+
+.. autoclass:: agreemint.io.Annotations
+
+Matched units
+-------------
+
+.. automodule:: agreemint.matching
+   :no-members:
 
 Schemes
 -------
@@ -19,7 +38,8 @@ Schemes
    :no-members:
 
 .. autoclass:: agreemint.schemes.Scheme
-   :members: with_, presence, closed, headline, span_identity, compared_fields
+   :members: with_, presence, closed, default_headline, headline_choices, diagnostics, span_identity,
+             value_set_fields, conditional_fields, normalizer_names, normalize_text, resolve_keys, is_directed
 
 .. autofunction:: agreemint.schemes.labels
 
@@ -49,8 +69,28 @@ Schemes
 
 .. autofunction:: agreemint.schemes.asqp
 
+.. autofunction:: agreemint.schemes.dimasr
+
+.. autofunction:: agreemint.schemes.dimaste
+
+.. autofunction:: agreemint.schemes.dimasqp
+
 .. autoclass:: agreemint.spans.Span
-   :members: has_offsets, key, overlaps
+   :members: has_offsets, variants, key, overlaps
+
+Finding spans in the item text
+------------------------------
+
+.. automodule:: agreemint.text
+   :no-members:
+
+.. autofunction:: agreemint.text.anchor
+
+.. autofunction:: agreemint.text.occurrences
+
+.. autofunction:: agreemint.text.align_tokens
+
+.. autofunction:: agreemint.text.token_span
 
 Reading files
 -------------
@@ -60,6 +100,12 @@ Reading files
 .. autofunction:: agreemint.peek
 
 .. autofunction:: agreemint.io.bio_to_spans
+
+.. autofunction:: agreemint.io.formats.read_acos_tsv
+
+.. autofunction:: agreemint.io.formats.read_xmi
+
+.. autofunction:: agreemint.io.formats.read_brat
 
 .. autofunction:: agreemint.io.parse_compact
 

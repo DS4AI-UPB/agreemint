@@ -39,7 +39,8 @@ def sorted_values(values: Iterable[Hashable]) -> list:
 
 def sorted_keys(keys: Iterable[Hashable]) -> list:
     """Unit identities sorted with `sort_key`."""
-    return sorted(keys, key=sort_key)
+    keys = list(keys)
+    return sorted(keys, key=sort_key) if len(keys) > 1 else keys
 
 
 def unique(values: Iterable) -> list:
@@ -139,7 +140,20 @@ def require(module: str, feature: str, install: str):
 
 def max_matching(left: Sequence, right: Sequence, ok) -> int:
     """
-    Size of a maximum bipartite matching (Kuhn's augmenting paths).
+    Size of a maximum bipartite matching (see `max_matching_pairs`).
+
+    Examples
+    --------
+    >>> max_matching([1, 2], [1, 2], lambda a, b: a <= b)
+    2
+    """
+    return len(max_matching_pairs(left, right, ok))
+
+
+def max_matching_pairs(left: Sequence, right: Sequence, ok,
+                       candidates: Sequence | None = None) -> list[tuple[int, int]]:
+    """
+    A maximum bipartite matching (Kuhn's augmenting paths), as ``(i, j)`` index pairs sorted by ``i``.
 
     The search for an augmenting path keeps its own stack rather than recursing, so long chains of
     overlapping spans in one item do not reach Python's recursion limit.
@@ -150,19 +164,21 @@ def max_matching(left: Sequence, right: Sequence, ok) -> int:
         The two sides.
     ok : callable
         ``ok(l, r)`` tells whether ``l`` and ``r`` may be matched.
+    candidates : sequence of lists, optional
+        For each element of ``left``, the indices of ``right`` worth trying; by default all of them.
 
     Returns
     -------
-    int
+    list of (int, int)
 
     Examples
     --------
-    >>> max_matching([1, 2], [1, 2], lambda a, b: a <= b)
-    2
+    >>> max_matching_pairs(["a", "ab"], ["a", "b"], lambda x, y: y in x)
+    [(0, 0), (1, 1)]
     """
-    adjacency = [[j for j, r in enumerate(right) if ok(lft, r)] for lft in left]
+    tried = candidates if candidates is not None else [range(len(right))] * len(left)
+    adjacency = [[j for j in tried[i] if ok(lft, right[j])] for i, lft in enumerate(left)]
     match_of_right = [-1] * len(right)
-    size = 0
     for root in range(len(left)):
         seen: set = set()
         # stack[k] is a left vertex with the edges it has still to try; path[k] the right vertex it would take.
@@ -187,5 +203,4 @@ def max_matching(left: Sequence, right: Sequence, ok) -> int:
         if found:
             for (i, _), j in zip(stack, path):
                 match_of_right[j] = i
-            size += 1
-    return size
+    return sorted((i, j) for j, i in enumerate(match_of_right) if i != -1)

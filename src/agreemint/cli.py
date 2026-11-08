@@ -27,7 +27,7 @@ from pathlib import Path
 from .agreement import DEFAULT_BOOTSTRAP, Agreement
 from .audit.page import THEMES
 from .bootstrap import CI_METHODS, DEFAULT_CONFIDENCE
-from .coefficients import DEGENERATE
+from .coefficients import DEGENERATE, LEVELS
 from .compare import DEFAULT_SEED, INTERVALS
 from .errors import AgreemintError
 from .io import ask_layout, guess_layout, load_layout, peek, read, save_layout, write
@@ -36,6 +36,7 @@ from .io.formats import COMPACT_TASKS, DISCONTINUOUS_MODES
 from .io.presets import PRESETS as FILE_PRESETS
 from .schemes import PRESETS as SCHEMES
 from .schemes import labels
+from .spans import LENIENT_RULES
 from .version import __version__
 
 __all__ = ["main"]
@@ -99,7 +100,14 @@ def _scheme(args):
     else:
         scheme = SCHEMES[args.scheme](categories) if categories else SCHEMES[args.scheme]()
     if args.order:
-        scheme = scheme.with_(level="ordinal", order=_scale(args.order))
+        scheme = scheme.with_(level=args.level if args.level != "nominal" else "ordinal", order=_scale(args.order))
+    elif args.level != "nominal":
+        scheme = scheme.with_(level=args.level)
+    if getattr(args, "combinations", None):
+        groups = [[f.strip() for f in group.split("+")] for group in _texts(args.combinations)]
+        scheme = scheme.with_(combinations=groups)
+    if getattr(args, "headline", None):
+        scheme = scheme.with_(headline=args.headline)
     return scheme
 
 
@@ -121,9 +129,12 @@ def _read(args, source, scheme, layout: dict) -> dict:
 
 def _agreement(args) -> Agreement:
     source, scheme = _source(args), _scheme(args)
-    return Agreement(_read(args, source, scheme, _layout(args)), scheme, degenerate=args.degenerate,
-                     bootstrap=args.bootstrap, seed=args.seed, confidence=args.confidence,
-                     min_overlap=args.min_overlap, intervals=args.intervals, ci_method=args.ci_method)
+    ag = Agreement(_read(args, source, scheme, _layout(args)), scheme, degenerate=args.degenerate,
+                   bootstrap=args.bootstrap, seed=args.seed, confidence=args.confidence,
+                   min_overlap=args.min_overlap, intervals=args.intervals, ci_method=args.ci_method,
+                   lenient=args.lenient, min_shared=args.min_shared)
+    print(ag.summary, file=sys.stderr)
+    return ag
 
 
 def _emit(text: str, out) -> None:
@@ -182,7 +193,9 @@ def _convert(args) -> int:
         guessed = guess_layout(source, scheme, **where)
         print(repr(guessed), file=sys.stderr)
         layout = {**guessed, **layout}
-    path = write(_read(args, source, scheme, layout), args.out, scheme)
+    data = _read(args, source, scheme, layout)
+    print(data.summary, file=sys.stderr)
+    path = write(data, args.out, scheme)
     if args.save_layout:
         save_layout(layout, args.save_layout)
         print(f"wrote {args.save_layout}", file=sys.stderr)
@@ -204,6 +217,9 @@ def _reading_options(parser) -> None:
     group.add_argument("--scheme", default="labels", choices=sorted(SCHEMES), metavar="NAME",
                        help=f"annotation scheme (default labels): {', '.join(sorted(SCHEMES))}")
     group.add_argument("--order", metavar="A,B,C", help="labels of an ordered scale, from lowest to highest")
+    group.add_argument("--level", choices=LEVELS, default="nominal",
+                       help="scale of the labels: nominal (default), ordinal, interval or ratio; interval and ratio "
+                            "labels are numbers, and make Krippendorff's alpha the headline")
     group.add_argument("--categories", metavar="A,B,C",
                        help=f"every possible label or category ({', '.join(CLOSED_SCHEMES)})")
     group = parser.add_argument_group("where the values are", "As in agreemint.read: paths are column names, "
@@ -235,6 +251,12 @@ def _reading_options(parser) -> None:
 
 def _measure_options(parser) -> None:
     group = parser.add_argument_group("measures")
+    group.add_argument("--combinations", metavar="A+B,C+D",
+                       help="report tuple F1 with each group of fields as the identity, such as "
+                            "category+polarity,aspect+opinion")
+    group.add_argument("--headline", metavar="MEASURE",
+                       help="the headline measure, instead of the convention of the scheme (exact_f1, lenient_f1, "
+                            "cohen_kappa, krippendorff_alpha, ...); fix it before looking at the results")
     group.add_argument("--bootstrap", type=int, default=DEFAULT_BOOTSTRAP, metavar="N",
                        help=f"bootstrap resamples for the intervals, 0 for none (default {DEFAULT_BOOTSTRAP})")
     group.add_argument("--seed", type=int, default=DEFAULT_SEED, help=f"bootstrap seed (default {DEFAULT_SEED})")
@@ -248,6 +270,12 @@ def _measure_options(parser) -> None:
                        help="kappa and alpha with a single category throughout (default nan)")
     group.add_argument("--min-overlap", type=float, default=0.0, metavar="IOU",
                        help="intersection over union that lenient F1 needs (default any overlap)")
+    group.add_argument("--min-shared", type=float, default=0.5, metavar="SHARE",
+                       help="warn when two annotators share fewer than this share of the items of whichever annotated "
+                            "fewer (default 0.5; 0 for no warning)")
+    group.add_argument("--lenient", choices=LENIENT_RULES, default="containment",
+                       help="lenient F1 for spans without offsets: one contains the other (containment, the default) "
+                            "or also overlaps it at an end (overlap); spans found once in the item text use offsets")
 
 
 def _parser() -> argparse.ArgumentParser:

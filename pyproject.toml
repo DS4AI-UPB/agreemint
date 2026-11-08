@@ -39,7 +39,8 @@ pandas = ["pandas>=1.5"]
 excel = ["pandas>=1.5", "openpyxl>=3.0"]
 parquet = ["pandas>=1.5", "pyarrow>=10"]
 xml = ["defusedxml>=0.7"]
-all = ["matplotlib>=3.6", "pandas>=1.5", "openpyxl>=3.0", "pyarrow>=10", "defusedxml>=0.7"]
+uima = ["dkpro-cassis>=0.9"]
+all = ["matplotlib>=3.6", "pandas>=1.5", "openpyxl>=3.0", "pyarrow>=10", "defusedxml>=0.7", "dkpro-cassis>=0.9"]
 dev = [
     "pytest>=7",
     "pytest-cov",
@@ -51,6 +52,7 @@ dev = [
     "openpyxl>=3.0",
     "pyarrow>=10",
     "defusedxml>=0.7",
+    "dkpro-cassis>=0.9",
 ]
 docs = ["sphinx>=7"]
 

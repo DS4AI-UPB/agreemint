@@ -10,11 +10,11 @@ import math
 from dataclasses import dataclass
 
 from ..bootstrap import DEFAULT_CONFIDENCE
-from ..metrics import ci_label
+from ..metrics import ci_label, measure_words
 from ..utils import NAN, is_missing, nanmean
 from .markup import escape, number
 
-__all__ = ["findings", "kappa_band", "HEADLINE_NAMES"]
+__all__ = ["findings", "kappa_band"]
 
 INFO, WARN = "info", "warn"
 # Landis and Koch (1977) bands for kappa: upper bound and name (below 0 is 'poor').
@@ -30,9 +30,6 @@ PARADOX_OBSERVED, PARADOX_KAPPA = 0.85, 0.5
 # Pairs that share fewer items are flagged; at most this many are listed.
 SMALL_SAMPLE, SHOWN_SMALL = 30, 6
 MIN_BLOCKS, MIN_ANNOTATORS = 3, 3
-# How the page names each headline measure.
-HEADLINE_NAMES = {"cohen_kappa": "kappa", "weighted_kappa_quadratic": "weighted kappa", "exact_f1": "exact-tuple F1",
-                  "detection_f1": "detection F1"}
 KAPPA_HEADLINES = ("cohen_kappa", "weighted_kappa_quadratic")
 
 
@@ -69,6 +66,15 @@ class _Context:
 
 def _headline(c: _Context):
     score = c.mean.get("score", NAN)
+    if c.scheme.headline != c.scheme.default_headline:
+        return [(INFO, f"Mean {measure_words(c.scheme.headline)} over annotator pairs is {number(score)}; it was "
+                       f"chosen as the headline instead of the convention of the task, "
+                       f"{measure_words(c.scheme.default_headline)}.")]
+    if c.scheme.headline == "krippendorff_alpha":
+        return [(INFO, f"Mean Krippendorff's alpha with the {c.scheme.level} distance over annotator pairs is "
+                       f"{number(score)}; small differences on the scale count as small disagreements. The annotators' "
+                       f"ratings differ by {number(c.mean.get('mean_absolute_difference', NAN))} on average, in the "
+                       f"units of the scale.")]
     if c.scheme.headline == "cohen_kappa":
         return [(INFO, f"Mean Cohen's kappa over annotator pairs is {number(score)} "
                        f"({kappa_band(score)} on the Landis & Koch scale, a convention rather than a "
@@ -142,13 +148,28 @@ def _kappa_paradox(c: _Context):
                    f"sensitive to this.")]
 
 
+def field_pairs(report) -> dict:
+    """The matched pairs behind the conditional agreement of each field, summed over the annotator pairs."""
+    totals: dict = {}
+    for m in report.pairs.values():
+        for f, n in m.get("conditional_pairs", {}).items():
+            totals[f] = totals.get(f, 0) + n
+    return totals
+
+
 def _weakest_field(c: _Context):
-    fields = {k: v for k, v in c.mean.get("element_f1", {}).items() if not math.isnan(v)}
+    # Fields are ranked by conditional agreement: the agreement on a field among the units that agree on every other
+    # field, which is tuple F1 divided by the tuple F1 that leaves the field out. Value-set F1 would rank a label
+    # given opposite values on two units as perfect.
+    fields = {k: v for k, v in c.mean.get("conditional_agreement", {}).items() if not math.isnan(v)}
     if len(fields) < 2:
         return []
+    pairs = field_pairs(c.report)
     worst = min(fields, key=fields.get)
-    others = ", ".join(f"{escape(k)} {number(v)}" for k, v in fields.items() if k != worst)
-    return [(INFO, f"Of the fields, <b>{escape(worst)}</b> agrees least (F1 {number(fields[worst])}); {others}.")]
+    others = ", ".join(f"{escape(k)} {number(v)} ({pairs.get(k, 0)} pairs)" for k, v in fields.items() if k != worst)
+    return [(INFO, f"Of the fields, <b>{escape(worst)}</b> agrees least once the others agree: conditional agreement "
+                   f"{number(fields[worst])} on {pairs.get(worst, 0)} matched pairs (the units that agree on every "
+                   f"other field); {others}.")]
 
 
 def _weakest_label(c: _Context):

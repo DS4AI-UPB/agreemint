@@ -3,13 +3,18 @@ agreemint quick start: four simulated annotators label aspect sentiment triplets
 restaurant reviews. "lead" is the reference; "ana" is careful; "ion" includes determiners in his
 spans ("the pizza"); "eva" starts well but drifts on sentiment labels as she goes.
 
-    python examples/quickstart.py [outdir]   # prints the report; writes audit.html and figures/*.pdf
+    python examples/quickstart.py [outdir]   # prints the report; writes audit.html, figures/*.pdf, pilot.csv
+
+The second half shows the options of version 0.1.0: a headline fixed in advance (headline=), F1 for
+combinations of fields (combinations=), span normalisers, reading a column under another name (fields=,
+--field on the command line), a declared interval scale and relation agreement given the arguments.
 """
 import random
 import sys
 from pathlib import Path
 
 import agreemint as am
+from agreemint.cli import main as command_line
 
 ASPECTS = ["pizza", "service", "wine", "staff", "terrace", "pasta", "dessert", "prices", "music", "bread"]
 OPINIONS = {"positive": ["great", "excellent", "friendly", "lovely"],
@@ -74,9 +79,12 @@ def main(outdir="."):
     print(f"lenient F1:                      {ag.f1(kind='lenient'):.3f}")
     print(f"Cohen's kappa over the union:    {ag.cohen():.3f}")
     print(f"Krippendorff's alpha:            {ag.alpha():.3f}")
-    print(f"element F1:                      { {k: round(v, 3) for k, v in ag.element_f1().items()} }")
+    print(f"value-set F1:                    { {k: round(v, 3) for k, v in ag.value_set_f1().items()} }")
+    conditional = {k: round(m.conditional_agreement, 3) for k, m in ag.conditional_agreement().items()}
+    print(f"conditional agreement:           {conditional}")
     print()
     print(ag.report())
+    new_options(data, out)
 
     ag.audit(out / "audit.html", reference="lead", block_size=20, threshold=0.6, title="ASTE pilot round")
     try:
@@ -86,6 +94,54 @@ def main(outdir="."):
         print(f"\nwrote {len(paths)} PDF figures (and PNG copies) to {out / 'figures'}")
     except ImportError:
         print('(figures skipped: pip install "agreemint[plot]")')
+
+
+def relations_of(annotation):
+    """The triplets as relations from the aspect to the opinion, typed by their sentiment."""
+    return [(aspect, "aspect", polarity, opinion, "opinion") for aspect, opinion, polarity in annotation]
+
+
+def ratings(corpus, *, noise, seed):
+    """An overall rating from 1 to 5 for each review: the share of positive triplets, with some noise."""
+    rng = random.Random(seed)
+    out = {}
+    for item, (_, gold) in corpus.items():
+        share = sum(p == "positive" for *_, p in gold) / len(gold)
+        out[item] = round(min(5.0, max(1.0, 1 + 4 * share + rng.gauss(0, noise))), 1)
+    return out
+
+
+def new_options(data, out):
+    print("\n--- new in agreemint 0.1.0 ---")
+    lenient = am.Agreement(data, am.aste(headline="lenient_f1"), bootstrap=0)      # fixed before looking
+    print(f"headline fixed in advance:       {lenient.scheme.headline} {lenient.score():.3f}")
+    groups = [("aspect", "polarity"), ("opinion", "polarity")]
+    pairs = am.Agreement(data, am.aste(combinations=groups), bootstrap=0)
+    print(f"F1 of combinations of fields:    { {k: round(v, 3) for k, v in pairs.combination_f1().items()} }")
+    by_text = am.aste(span_key="text")
+    articles = by_text.with_(normalizers=("whitespace", "case", "articles"))     # "the pizza" is "pizza"
+    plain, normalised = (am.Agreement(data, s, bootstrap=0).f1("lead", "ion", kind="exact")
+                         for s in (by_text, articles))
+    print(f"lead vs ion, spans by text:      exact F1 {plain:.3f}, {normalised:.3f} without leading articles")
+    path = am.io.write(data, Path(out) / "pilot.csv", am.aste())
+    path.write_text(path.read_text().replace(",polarity\n", ",stance\n", 1))    # the polarity under another name
+    read = am.Agreement.read(str(path), am.aste(), fields={"polarity": "stance"}, bootstrap=0)
+    print(f"read with fields=:               polarity <- {read.summary.fields['polarity']!r}, "
+          f"exact F1 {read.score():.3f}")
+    command_line(["report", str(path), "--scheme", "aste", "--field", "polarity=stance", "--bootstrap", "0",
+                  "--as", "markdown", "--out", str(Path(out) / "pilot.md")])          # the same, on the command line
+    corpus = make_corpus()
+    scale = am.Agreement({name: ratings(corpus, noise=noise, seed=seed) for name, noise, seed in
+                          (("lead", 0.2, 1), ("ana", 0.3, 2), ("ion", 0.5, 3))}, am.labels(level="interval"))
+    m = scale.mean_interval(bootstrap=200)
+    difference = scale.report(bootstrap=0).mean["mean_absolute_difference"]
+    print(f"interval scale (1-5 ratings):    {m.score_metric} {m.score:.3f} [{m.score_ci[0]:.3f}, "
+          f"{m.score_ci[1]:.3f}], mean absolute difference {difference:.2f}")
+    relations = am.Agreement({name: {i: relations_of(a) for i, a in items.items()} for name, items in data.items()},
+                             am.relations(), bootstrap=0)
+    r = relations.pair("lead", "ion")
+    print(f"relations, lead vs ion:          argument-pair F1 {r.argument_pair_f1:.3f}, relation agreement "
+          f"{r.relation_agreement:.3f} on {r.relation_pairs} pairs, {r.pairs_only_one} linked by one only")
 
 
 if __name__ == "__main__":

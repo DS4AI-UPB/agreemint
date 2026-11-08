@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from .. import errors
+from ..text import align_tokens
 from .values import to_flag
 
 __all__ = ["read_conll", "read_brat", "read_webanno", "read_sentence_tuples", "bio_to_spans", "parse_compact",
@@ -155,37 +156,110 @@ def _brat_relation(line: str):
     return relation, roles.get("Arg1"), roles.get("Arg2")
 
 
-def _brat_document(path: Path, relations: bool, mode: str) -> tuple[list, int]:
-    entities, links, discontinuous = {}, [], 0
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if line.startswith("T"):
-            entity_id, kind, text, pieces = _brat_entity(line)
-            entities[entity_id] = _brat_spans(kind, text, pieces, mode, f"{path}: {entity_id}")
-            discontinuous += len(pieces) > 1
-        elif line.startswith("R"):
-            links.append(_brat_relation(line))
-    if not relations:
-        return [unit for units in entities.values() for unit in units], discontinuous
-    return [(entities[h][0][0], entities[h][0][1], r, entities[t][0][0], entities[t][0][1]) for r, h, t in links
-            if h in entities and t in entities], discontinuous
+def _brat_event(line: str):
+    """``(id, type, trigger id, [(role, argument id)])`` of an event line; ``Theme2`` is the role ``Theme``."""
+    event_id, info = line.split("\t")[:2]
+    kind, *arguments = info.split()
+    kind, _, trigger = kind.partition(":")
+    roles = [(re.sub(r"\d+$", "", role), argument) for role, _, argument in (a.partition(":") for a in arguments)]
+    return event_id, kind, trigger, roles
+
+
+def _brat_attribute(line: str):
+    """``(annotation id, name, value)`` of an attribute line; a binary attribute has the value True."""
+    _, info = line.split("\t")[:2]
+    name, target, *value = info.split()
+    return target, name, value[0] if value else True
+
+
+class _BratDocument:
+    """The annotations of one ``.ann`` file: entities, relations, events and the attributes of any of them."""
+    def __init__(self, path: Path, mode: str):
+        self.entities, self.links, self.events, self.attributes, self.discontinuous = {}, [], {}, {}, 0
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.startswith("T"):
+                entity_id, kind, text, pieces = _brat_entity(line)
+                self.entities[entity_id] = _brat_spans(kind, text, pieces, mode, f"{path}: {entity_id}")
+                self.discontinuous += len(pieces) > 1
+            elif line.startswith("R"):
+                self.links.append(_brat_relation(line))
+            elif line.startswith("E"):
+                event_id, kind, trigger, roles = _brat_event(line)
+                self.events[event_id] = (kind, trigger, roles)
+            elif line.startswith(("A", "M")):
+                target, name, value = _brat_attribute(line)
+                self.attributes.setdefault(target, {})[name] = value
+
+    def _attributes(self, annotation_id: str, fields) -> dict:
+        """The attributes of an annotation that the scheme has a field for (matched without regard to case)."""
+        named = {f.lower(): f for f in fields}
+        return {named[name.lower()]: value for name, value in self.attributes.get(annotation_id, {}).items()
+                if name.lower() in named}
+
+    def _span_of(self, annotation_id: str):
+        if annotation_id in self.events:                    # an event as an argument stands for its trigger
+            annotation_id = self.events[annotation_id][1]
+        found = self.entities.get(annotation_id)
+        return found[0][0] if found else None
+
+    def relations(self) -> list:
+        entities = self.entities
+        return [(entities[h][0][0], entities[h][0][1], r, entities[t][0][0], entities[t][0][1])
+                for r, h, t in self.links if h in entities and t in entities]
+
+    def event_units(self, fields) -> list:
+        # One unit per argument of an event, (trigger, event, argument, role), with the event's attributes; an event
+        # without arguments is one unit with its trigger alone.
+        units = []
+        for event_id, (kind, trigger, roles) in self.events.items():
+            base = {"trigger": self._span_of(trigger), "event": kind, **self._attributes(event_id, fields)}
+            arguments = [(role, self._span_of(argument)) for role, argument in roles] or [(None, None)]
+            units += [{**base, "argument": span, "role": role} for role, span in arguments]
+        return units
+
+    def entity_units(self, scheme) -> list:
+        units = [(unit, entity_id) for entity_id, found in self.entities.items() for unit in found
+                 if entity_id not in self._triggers]
+        if scheme is None or not any(self._attributes(i, scheme.fields) for _, i in units):
+            return [unit for unit, _ in units]
+        span_field = scheme.spans[0] if scheme.spans else scheme.fields[0]
+        type_field = scheme.label or next((f for f in scheme.fields if f != span_field), None)
+        return [{span_field: span, **({type_field: kind} if type_field else {}), **self._attributes(i, scheme.fields)}
+                for (span, kind), i in units]
+
+    @property
+    def _triggers(self) -> set:
+        return {trigger for _, trigger, _ in self.events.values()}
 
 
 def read_brat(directory, scheme, discontinuous: str = "join") -> dict:
     """
-    Read a folder of brat ``.ann`` files as ``{document: entities or relations}``.
+    Read a folder of brat ``.ann`` files as ``{document: entities, relations or events}``.
+
+    What is read follows the scheme: relations for a scheme with a ``relation`` field (`agreemint.relations`),
+    events for one with a ``trigger`` field, one unit ``(trigger, event, argument, role)`` per argument of an event
+    (an event as an argument stands for its trigger, and ``Theme2`` is the role ``Theme``), and entities
+    otherwise; entity triggers of events are not entities. Attributes (``A1 Negation E1``, ``A2 Confidence T1
+    High``) fill the fields of the same name, without regard to case: True for a binary attribute, else its value.
 
     A discontinuous entity (``T1 Food 4 9;18 23``) is read as ``discontinuous`` says (see `DISCONTINUOUS_MODES`):
     by default as one span from its first start to its last end, with a warning, as spans have a single range.
     """
-    relations = scheme is not None and "relation" in scheme.fields
+    fields = scheme.fields if scheme is not None else ()
     files = sorted(Path(directory).glob("*.ann"))
     if not files:
         raise errors.no_ann_files(directory)
     out, count = {}, 0
     for f in files:
-        units, split = _brat_document(f, relations, discontinuous)
-        out[f.stem] = units if relations else fit_spans(units, scheme)
-        count += split
+        document = _BratDocument(f, discontinuous)
+        if "trigger" in fields:
+            out[f.stem] = document.event_units(fields)
+        elif "relation" in fields:
+            out[f.stem] = document.relations()
+        else:
+            units = document.entity_units(scheme)
+            out[f.stem] = units if units and isinstance(units[0], dict) else fit_spans(units, scheme)
+        count += document.discontinuous
     if count and discontinuous == "join":
         warnings.warn(f"{count} discontinuous brat entit{'y was' if count == 1 else 'ies were'} read as one span "
                       f"from the first start to the last end in {directory}; discontinuous='first' or 'split' "
@@ -208,7 +282,7 @@ class _SentenceKeys:
         return text if self.seen[text] == 1 else f"{text} #{self.seen[text]}"
 
 
-def read_sentence_tuples(path, scheme=None) -> dict:
+def read_sentence_tuples(path, scheme=None, texts: dict | None = None) -> dict:
     """
     Read a file with one sentence per line, followed by ``####`` and its tuples, as ``{sentence: tuples}``.
 
@@ -217,7 +291,7 @@ def read_sentence_tuples(path, scheme=None) -> dict:
     the aspect and the opinion become spans with character offsets in the sentence (its tokens joined by single
     spaces) and the polarity is spelled out. The others give the elements as text, in the order of the scheme's
     fields, such as ``the food is great####[['food', 'food quality', 'positive', 'great']]`` for ASQP and ACOS
-    (``NULL`` marks an implicit element).
+    (``NULL`` marks an implicit element). The sentence of each item is added to ``texts`` when it is given.
 
     Examples
     --------
@@ -239,7 +313,10 @@ def read_sentence_tuples(path, scheme=None) -> dict:
                 values = ast.literal_eval(tuples.strip()) if tuples.strip() else []
             except (ValueError, SyntaxError):
                 raise errors.bad_tuple_line(path, number) from None
-            out[keys.key(sentence)] = [_tuple_of(sentence, v, (path, number)) for v in values]
+            key = keys.key(sentence)
+            out[key] = [_tuple_of(sentence, v, (path, number)) for v in values]
+            if texts is not None:
+                texts.setdefault(key, sentence)
     return out
 
 
@@ -406,7 +483,8 @@ def _split_tag(tag) -> tuple[str, str]:
     return prefix.upper(), kind
 
 
-def bio_to_spans(tokens: Sequence[str], tags: Sequence[str], *, char_offsets: bool = True) -> list[tuple]:
+def bio_to_spans(tokens: Sequence[str], tags: Sequence[str], *, char_offsets: bool = True,
+                 text: str | None = None) -> list[tuple]:
     """
     Turn tokens and BIO, IOB1, BIOES or BILOU tags into ``(span, type)`` tuples.
 
@@ -421,6 +499,10 @@ def bio_to_spans(tokens: Sequence[str], tags: Sequence[str], *, char_offsets: bo
     char_offsets : bool
         Give spans as ``(text, start, end)`` with character offsets in the text obtained by joining
         the tokens with spaces; otherwise as text only.
+    text : str, optional
+        The item text the tokens come from: offsets are then those of the tokens in it (see
+        `agreemint.text.align_tokens`), so that annotators who tokenised the text differently get the same
+        character offsets for the same words.
 
     Returns
     -------
@@ -432,18 +514,25 @@ def bio_to_spans(tokens: Sequence[str], tags: Sequence[str], *, char_offsets: bo
     [(('Maria Pop', 0, 9), 'PER')]
     >>> bio_to_spans(["the", "pizza", "crust"], ["O", "B", "I"])
     [(('pizza crust', 4, 15), None)]
+    >>> bio_to_spans(["The", "pizza", "'s", "crust"], ["O", "B", "I", "O"], text="The pizza's crust")
+    [(("pizza's", 4, 11), None)]
     """
     if len(tokens) != len(tags):
         raise errors.tokens_tags_mismatch(len(tokens), len(tags))
+    offsets = align_tokens(text, tokens) if text is not None else None
     starts = _token_starts(tokens)
     spans, current = [], None
 
     def close():
         if current is not None:
             i, j, kind = current
-            text = " ".join(tokens[i:j + 1])
+            if offsets is not None:
+                start, end = offsets[i][0], offsets[j][1]
+                spans.append(((text[start:end], start, end), kind))
+                return None
+            words = " ".join(tokens[i:j + 1])
             start, end = (starts[i], starts[j] + len(tokens[j])) if char_offsets else (i, j + 1)
-            spans.append(((text, start, end), kind))
+            spans.append(((words, start, end), kind))
         return None
 
     for k, tag in enumerate(tags):
@@ -527,3 +616,159 @@ def parse_compact(task: str, s: str | None) -> list[tuple]:
 
 
 parse_acat = parse_compact
+
+
+# ------------------------------------------------------------------------------------- ACOS TSV
+#: One quadruple of the original ACOS files: aspect tokens, category, sentiment (0, 1, 2) and opinion tokens.
+ACOS_QUAD = re.compile(r"^(-?\d+),(-?\d+)\s+(\S+)\s+([012])\s+(-?\d+),(-?\d+)$")
+#: The sentiment codes of the ACOS files (Cai, Xia and Yu 2021).
+ACOS_SENTIMENTS = {"0": "negative", "1": "neutral", "2": "positive"}
+
+
+def is_acos_line(line: str) -> bool:
+    """Whether a line is a review followed by tab-separated ACOS quadruples."""
+    _, *quads = line.rstrip("\n").split("\t")
+    return bool(quads) and all(ACOS_QUAD.match(q.strip()) for q in quads)
+
+
+def _acos_span(tokens: list, starts: list, first: int, last: int, where: tuple):
+    if (first, last) == (-1, -1):
+        return None                                   # -1,-1 marks an implicit aspect or opinion (NULL)
+    if not 0 <= first < last <= len(tokens):
+        raise errors.token_index_out_of_range(*where, len(tokens))
+    return " ".join(tokens[first:last]), starts[first], starts[last - 1] + len(tokens[last - 1])
+
+
+def read_acos_tsv(path, scheme=None, texts: dict | None = None) -> dict:
+    """
+    Read a file of the original ACOS datasets (Restaurant-ACOS, Laptop-ACOS) as ``{review: quadruples}``.
+
+    Each line holds a tokenised review and, after tabs, its quadruples ``a_start,a_end CATEGORY sentiment
+    o_start,o_end``: token positions (end exclusive), with ``-1,-1`` for an implicit aspect or opinion, read as NULL,
+    and the sentiment as 0, 1 or 2 for negative, neutral and positive. The quadruples come in the order of the
+    `asqp` (and `acos`) scheme, ``(aspect, category, polarity, opinion)``, with the spans as character offsets in the
+    review. The review of each item is added to ``texts`` when it is given.
+
+    Examples
+    --------
+    >>> import tempfile, os
+    >>> with tempfile.TemporaryDirectory() as folder:
+    ...     path = os.path.join(folder, "rest16_quad_dev.tsv")
+    ...     line = "the food was great .\\t1,2 FOOD#QUALITY 2 3,4\\t-1,-1 SERVICE#GENERAL 0 -1,-1\\n"
+    ...     _ = open(path, "w").write(line)
+    ...     read_acos_tsv(path)
+    {'the food was great .': [(('food', 4, 8), 'food#quality', 'positive', ('great', 13, 18)), \
+(None, 'service#general', 'negative', None)]}
+    """
+    keys, out = _SentenceKeys(), {}
+    with open(path, encoding="utf-8-sig") as fh:
+        for number, line in enumerate(fh, start=1):
+            if not line.strip():
+                continue
+            review, *quads = line.rstrip("\n").split("\t")
+            tokens = review.split()
+            starts = _token_starts(tokens)
+            units = []
+            for quad in quads:
+                found = ACOS_QUAD.match(quad.strip())
+                if found is None:
+                    raise errors.bad_acos_line(path, number, quad)
+                a0, a1, category, sentiment, o0, o1 = found.groups()
+                where = (path, number)
+                units.append((_acos_span(tokens, starts, int(a0), int(a1), where), category.lower(),
+                              ACOS_SENTIMENTS[sentiment], _acos_span(tokens, starts, int(o0), int(o1), where)))
+            key = keys.key(" ".join(tokens))
+            out[key] = units
+            if texts is not None:
+                texts.setdefault(key, " ".join(tokens))
+    return out
+
+
+# ------------------------------------------------------------------------------------- UIMA CAS XMI
+SENTENCE_TYPE = "de.tudarmstadt.ukp.dkpro.core.api.segmentation.type.Sentence"
+#: Annotation types of DKPro Core and UIMA that are not span layers an annotator fills in.
+XMI_SKIPPED = ("uima.", "de.tudarmstadt.ukp.dkpro.core.api.segmentation.",
+               "de.tudarmstadt.ukp.dkpro.core.api.metadata.",
+               "de.tudarmstadt.ukp.dkpro.core.api.lexmorph.", "de.tudarmstadt.ukp.dkpro.core.api.syntax.",
+               "de.tudarmstadt.ukp.clarin.webanno.api.type.", "de.tudarmstadt.ukp.inception.")
+XMI_RESERVED_FEATURES = ("begin", "end", "sofa")
+
+
+def _typesystem_path(path: Path) -> Path:
+    found = [p for p in path.parent.iterdir() if p.name.lower() == "typesystem.xml"]
+    if not found:
+        raise errors.no_typesystem(path)
+    return found[0]
+
+
+def _xmi_layer(cas, typesystem, layer: str | None, path) -> tuple:
+    """The span layer and its label feature, chosen as for INCEpTION's TSV files (see `read_webanno`)."""
+    annotation = typesystem.get_type("uima.tcas.Annotation")
+    layers = [t for t in typesystem.get_types() if typesystem.subsumes(annotation, t)
+              and not t.name.startswith(XMI_SKIPPED) and t.name != annotation.name]
+    wanted, _, feature = (layer or "").partition("|")
+
+    def short(name):
+        return name.rsplit(".", 1)[-1]
+
+    if wanted:
+        matches = [t for t in layers if wanted in (t.name, short(t.name))]
+    else:
+        used = [t for t in layers if cas.select(t.name)]
+        matches = used if len(used) == 1 else [t for t in used if short(t.name) == "NamedEntity"]
+    if len(matches) != 1:
+        raise errors.choose_webanno_layer(path, [short(t.name) for t in layers])
+    chosen = matches[0]
+    features = [f.name for f in chosen.all_features if f.name not in XMI_RESERVED_FEATURES
+                and f.rangeType.name in ("uima.cas.String", "uima.cas.Boolean", "uima.cas.Integer")]
+    if not feature:
+        feature = "value" if "value" in features else (features[0] if features else None)
+    if feature is not None and feature not in features:
+        raise errors.choose_webanno_layer(path, [f"{short(chosen.name)}|{f}" for f in features])
+    return chosen.name, feature
+
+
+def read_xmi(path, layer: str | None = None, scheme=None) -> dict:
+    """
+    Read a UIMA CAS XMI file, as INCEpTION exports it, as ``{sentence: (span, label) list}``; needs dkpro-cassis
+    (``pip install "agreemint[uima]"``).
+
+    The type system is read from ``TypeSystem.xml`` in the same folder. The spans of one span layer are read, with
+    one of its features as the label, chosen as for INCEpTION's TSV files: ``layer="Layer"`` or
+    ``"Layer|feature"``, by default the only span layer used, or the named-entity layer, with its ``value``
+    feature (or its first one). Offsets are those of the document, and each span belongs to the sentence it starts
+    in (the whole document when there are no sentences).
+
+    Parameters
+    ----------
+    path : str
+        The XMI file.
+    layer : str, optional
+        The span layer and label feature.
+    scheme : Scheme, optional
+        For a scheme with a single span field, the spans are returned without labels.
+    """
+    from ..utils import require
+    cassis = require("cassis", "reading UIMA CAS XMI files", '"agreemint[uima]"')
+    path = Path(path)
+    with open(_typesystem_path(path), "rb") as fh:
+        typesystem = cassis.load_typesystem(fh)
+    with open(path, "rb") as fh:
+        cas = cassis.load_cas_from_xmi(fh, typesystem=typesystem, lenient=True)
+    name, feature = _xmi_layer(cas, typesystem, layer, path)
+    text = cas.sofa_string or ""
+    try:
+        sentences = sorted(((s.begin, s.end) for s in cas.select(SENTENCE_TYPE)))
+    except Exception:                                 # a type system without DKPro's Sentence type
+        sentences = []
+    if not sentences:
+        sentences = [(0, len(text))]
+    keys = _SentenceKeys()
+    out = {keys.key(text[b:e].strip() or path.stem): [] for b, e in sentences}
+    names = list(out)
+    for annotation in sorted(cas.select(name), key=lambda a: (a.begin, a.end)):
+        label = annotation.get(feature) if feature is not None else None
+        # A span belongs to the sentence it starts in (one that crosses into the next sentence too).
+        where = max((k for k, (b, _) in enumerate(sentences) if b <= annotation.begin), default=0)
+        out[names[where]].append(((text[annotation.begin:annotation.end], annotation.begin, annotation.end), label))
+    return {key: fit_spans(spans, scheme) for key, spans in out.items()}

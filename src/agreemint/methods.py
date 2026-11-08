@@ -4,11 +4,15 @@ from __future__ import annotations
 import math
 
 from .bootstrap import DEFAULT_CONFIDENCE
-from .metrics import HEADLINE_WORDS
+from .metrics import measure_words
 from .utils import counted, fixed
 from .version import __version__
 
 __all__ = ["methods_text"]
+
+#: How the methods paragraph says what each built-in normaliser does to span text.
+NORMALIZER_WORDS = {"whitespace": "collapsing spacing", "case": "ignoring case", "punctuation": "removing punctuation",
+                    "articles": "removing a leading article"}
 
 
 def _join(words: list[str]) -> str:
@@ -38,6 +42,11 @@ def _unit(scheme) -> str:
     return f"Each annotation was split into units identified by {_join(list(scheme.identity))}{label}{attributes}."
 
 
+def _normalised(scheme) -> str:
+    steps = [NORMALIZER_WORDS.get(name, f"applying {name.removeprefix('custom:')}") for name in scheme.normalizer_names]
+    return f", after {_join(steps)}" if steps else ""
+
+
 def _spans(ag) -> str:
     modes = set(ag.span_modes.values())
     if not modes:
@@ -45,19 +54,40 @@ def _spans(ag) -> str:
     if modes == {"offsets"}:
         compared = "by their character offsets"
     elif modes == {"text"}:
-        compared = "by their text" + ("" if ag.scheme.case_sensitive else ", ignoring case and spacing")
+        compared = "by their text" + _normalised(ag.scheme)
     else:
-        compared = "by offsets where every span had them and by text otherwise"
+        compared = "by offsets where every span had them and by text otherwise" + _normalised(ag.scheme)
     overlap = ("any overlap" if not ag.min_overlap else
                f"an intersection over union of at least {ag.min_overlap:g}")
-    labels = " and whose labels agree" if ag.scheme.label else ""
-    return (f" Spans were compared {compared}; lenient F1 pairs units whose spans overlap ({overlap}){labels} by a "
-            f"maximum bipartite matching.")
+    if modes == {"offsets"}:
+        labels = " and whose labels agree" if ag.scheme.label else ""
+        return (f" Spans were compared {compared}; lenient F1 pairs units whose spans overlap ({overlap}){labels} by "
+                f"a maximum bipartite matching.")
+    # Without offsets, lenient matching is containment (or also overlap at an end), and spans that occur once in the
+    # item text are compared by their positions there (see Agreement).
+    rule = ("one span must contain the other" if getattr(ag, "lenient", "containment") == "containment"
+            else "one span must contain the other or end where the other starts")
+    if getattr(ag, "texts", None):
+        rule += f", unless both occur exactly once in the item text, where their positions must overlap ({overlap})"
+    elif ag.min_overlap:
+        rule += f", with {overlap} of their words"
+    offsets = "" if modes == {"text"} else f"spans with offsets must overlap ({overlap}); "
+    labels = "whose labels agree and " if ag.scheme.label else ""
+    return (f" Spans were compared {compared}; lenient F1 pairs units {labels}whose spans match by a maximum "
+            f"bipartite matching: {offsets}without offsets, {rule}.")
 
 
 def _headline(ag) -> str:
     scheme = ag.scheme
-    name = HEADLINE_WORDS.get(scheme.headline, scheme.headline)
+    name = measure_words(scheme.headline)
+    if scheme.headline != scheme.default_headline:
+        return f" The headline measure, fixed before the analysis, is {name}."
+    if scheme.headline == "krippendorff_alpha" and scheme.single:
+        distance = "(a - b)^2" if scheme.level == "interval" else "((a - b) / (a + b))^2"
+        return (f" The labels lie on a declared {scheme.level} scale, so the headline measure is Krippendorff's alpha "
+                f"with the {scheme.level} distance {distance}, which counts a small difference as a small "
+                f"disagreement; the mean absolute difference gives the size of the differences in the units of the "
+                f"scale.")
     if scheme.headline == "weighted_kappa_quadratic":
         return f" The headline measure is {name} (Cohen 1968), which counts near misses on the ordered scale."
     if scheme.headline == "cohen_kappa" and scheme.closed:
@@ -88,7 +118,7 @@ def _result(report, rounds: int) -> str:
         return ""
     mean = ag.mean_interval(bootstrap=rounds)
     value, interval = mean["score"], mean.get("score_ci")
-    name = HEADLINE_WORDS.get(scheme.headline, scheme.headline)
+    name = measure_words(scheme.headline)
     if len(report.pairs) == 1:
         (a, b), = report.pairs
         where = f"The {name} between {a} and {b}"
@@ -109,7 +139,8 @@ def methods_text(report, bootstrap: int | None = None) -> str:
     everyone = report.dataset.get("items_all_annotators")
     finished = f", {everyone} of them finished by all" if everyone is not None and len(ag.annotators) > 2 else ""
     empty = "" if ag.scheme.single else ", an empty annotation counting as finished"
+    signature = f" Signature of the headline: {report.signature(report.headline)}." if report.pairs else ""
     return (f"Agreement was computed with agreemint {__version__} on {counted(len(ag.items), 'item')} annotated by "
             f"{counted(len(ag.annotators), 'annotator')}{finished}. {_unit(ag.scheme)}{_spans(ag)}{_headline(ag)} "
             f"Two annotators were compared on the items both finished{empty}.{_intervals(ag, rounds)}"
-            f"{_result(report, rounds)}")
+            f"{_result(report, rounds)}{signature}")

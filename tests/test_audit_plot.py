@@ -125,7 +125,7 @@ def test_audit_per_label_table_and_ordinal_headline():
     data = {name: {i: min(5, max(1, v + rng.randint(-noise, noise))) for i, v in enumerate(base)}
             for name, noise in (("A", 0), ("B", 1), ("C", 2))}
     html = am.Agreement(data, am.labels(order=[1, 2, 3, 4, 5]), bootstrap=100, ci_method="bca").audit()
-    assert "Agreement per label" in html and "mean weighted kappa" in html
+    assert "Agreement per label" in html and "mean quadratic weighted kappa" in html
     assert "quadratic weighted kappa over annotator pairs" in html
     assert "95% BCa CI" in html and "BCa bootstrap over items" in html
 

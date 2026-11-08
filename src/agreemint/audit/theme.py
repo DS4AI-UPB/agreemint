@@ -42,6 +42,9 @@ th{color:var(--ink-2);font-weight:600;font-size:12.5px;white-space:nowrap}tr:las
 td.num{text-align:right}.pass{color:var(--good);font-weight:600}.fail{color:var(--critical);font-weight:600}
 details{margin:10px 0}summary{cursor:pointer;color:var(--ink-2);font-size:13.5px}
 code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+.sig{color:var(--ink-3);font-size:12px;margin:-6px 0 10px;overflow-wrap:anywhere}.sig code{font-size:11.5px}
+.read{color:var(--ink-2);font-size:13px;margin:-12px 0 18px;padding-left:0;list-style:none}
+.read li{margin:1px 0}ol.sigs{color:var(--ink-3);font-size:12px;overflow-wrap:anywhere;padding-left:22px}
 footer{margin-top:48px;color:var(--ink-3);font-size:12.5px}
 .fig{margin:8px 0 14px;width:fit-content;max-width:100%}.fig .chart{margin:0}
 .dl{display:flex;gap:6px;justify-content:flex-end;margin:0 0 4px}

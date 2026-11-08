@@ -12,11 +12,13 @@ from . import coefficients as co
 from . import errors
 from .bootstrap import (CI_METHODS, DEFAULT_CONFIDENCE, Statistic, f1_statistic, interval, item_jackknife,
                         item_samples, kappa_statistic, pair_mean_jackknife, pair_mean_samples)
-from .compare import (DEFAULT_SEED, INTERVAL_METRICS, INTERVALS, MISSING, annotation_distance, as_coded, compare,
-                      label_data, label_group, label_of, pair_statistic, score_samples)
+from .compare import (DEFAULT_SEED, INTERVAL_METRICS, INTERVALS, MISSING, PER_FIELD, annotation_distance, as_coded,
+                      compare, label_data, label_group, label_of, pair_statistic, score_samples)
 from .metrics import Metrics, Report, mean_over_pairs, passes
 from .schemes import ItemUnits, Scheme, resolve_scheme
-from .utils import NAN, check_choice, is_missing, is_number, nanmean, sorted_keys, sorted_values
+from .spans import LENIENT_RULES
+from .text import anchor
+from .utils import NAN, check_choice, is_missing, is_number, nanmean, sort_key, sorted_keys, sorted_values
 
 __all__ = ["Agreement", "Metrics", "Report"]
 
@@ -32,6 +34,14 @@ def _specific_agreement(per_item: list) -> float:
     """Twice the units both annotators gave a label over the units each gave it."""
     total = sum(n for _, n in per_item)
     return 2.0 * sum(both for both, _ in per_item) / total if total else NAN
+
+
+def _reads_as_number(text: str) -> bool:
+    try:
+        float(text)
+    except ValueError:
+        return False
+    return True
 
 
 def _resamples(bootstrap) -> int:
@@ -92,6 +102,20 @@ class Agreement:
     ci_method : {"percentile", "bca"}
         Percentile intervals (default) or bias-corrected and accelerated intervals (Efron 1987), which
         correct for the bias and skewness of the bootstrap distribution, for example near 0 or 1.
+    lenient : {"containment", "overlap"}
+        How lenient F1 matches spans compared by text, without offsets: one must contain the other (default), or
+        with ``"overlap"`` the end of one may also be the start of the other. Lenient schemes are defined on
+        positions (SemEval-2013 Task 9.1; Tsai et al. 2006), and without them an overlap of words may be no overlap
+        in the text, so containment is the conservative default; relaxed matching alone can accept non-matches
+        (REGen 2025).
+    texts : dict, optional
+        ``{item: text}``. Lenient matching looks up span text in it, exactly and case-sensitively: when both spans
+        occur there exactly once, their offsets there decide, by the offset rule; otherwise containment applies (see
+        `anchoring`). By default, the item texts `agreemint.read` found.
+    min_shared : float
+        Warn when two annotators share fewer than this share of the items of whichever of them annotated fewer
+        (default 0.5, half); their agreement then rests on few items, often because item ids differ. 0 turns the
+        warning off.
 
     Examples
     --------
@@ -103,7 +127,8 @@ class Agreement:
     def __init__(self, data, scheme: Scheme | str | None = None, *, degenerate: str = "nan",
                  bootstrap: int = DEFAULT_BOOTSTRAP, seed: int = DEFAULT_SEED,
                  confidence: float = DEFAULT_CONFIDENCE, min_overlap: float = 0.0, intervals: str = "headline",
-                 ci_method: str = "percentile"):
+                 ci_method: str = "percentile", lenient: str = "containment", texts: Mapping | None = None,
+                 min_shared: float = 0.5):
         co.validate_degenerate(degenerate)
         if not 0.0 < confidence < 1.0:
             raise errors.out_of_range("confidence", confidence, "(0, 1)")
@@ -111,6 +136,9 @@ class Agreement:
             raise errors.out_of_range("min_overlap", min_overlap, "[0, 1]")
         check_choice("intervals", intervals, INTERVALS)
         check_choice("ci_method", ci_method, CI_METHODS)
+        check_choice("lenient", lenient, LENIENT_RULES)
+        if not 0.0 <= min_shared <= 1.0:
+            raise errors.out_of_range("min_shared", min_shared, "[0, 1]")
         self.scheme = resolve_scheme(scheme)
         self.degenerate = degenerate
         self.bootstrap = _resamples(bootstrap)
@@ -119,20 +147,30 @@ class Agreement:
         self.min_overlap = float(min_overlap)
         self.intervals = intervals
         self.ci_method = ci_method
+        self.lenient = lenient
+        found = texts if texts is not None else getattr(data, "texts", None)
+        self.texts = {item: text for item, text in (found or {}).items() if isinstance(text, str)}
+        # How the data were read, when they come from agreemint.read (for the summary and the report).
+        self._source = {"layout": getattr(data, "layout", None), "fields": getattr(data, "fields", None) or {},
+                        "notes": list(getattr(data, "notes", None) or [])}
         self._cache: dict = {}
         self._rows: dict[Hashable, dict[Hashable, list[dict]]] = {}
         for annotator, item, annotation in self._triples(data):
             self._add(annotator, item, annotation)
         self._check_scale()
+        self._hint_numeric_labels()
         self.span_modes = self._decide_span_modes()
+        canonical = self._alternative_keys()
         self._units: dict[Hashable, dict[Hashable, ItemUnits]] = {
-            annotator: {item: self.scheme.units(rows, self.span_modes) for item, rows in items.items()}
+            annotator: {item: self.scheme.units(rows, self.span_modes, canonical.get(item))
+                        for item, rows in items.items()}
             for annotator, items in self._rows.items()}
         self._warn_merged_mentions()
         self._warn_outside_universe()
         self._warn_off_scale()
         self._warn_item_ids()
         self._warn_no_shared_items()
+        self._warn_low_overlap(min_shared)
 
     def _warn_outside_universe(self) -> None:
         universe = self.scheme.universe
@@ -150,12 +188,32 @@ class Agreement:
     # Without an order, an ordinal, interval or ratio scale is the scale of the labels' numbers.
     def _check_scale(self) -> None:
         scheme = self.scheme
+        labels = {r.get(scheme.label) for items in self._rows.values() for rows in items.values() for r in rows
+                  if r.get(scheme.label) is not None} if scheme.label is not None else set()
+        if scheme.level == "ratio":
+            not_positive = {v for v in labels if is_number(v) and v <= 0}
+            if not_positive:
+                raise errors.ratio_needs_positive(not_positive)
         if scheme.level == "nominal" or scheme.order is not None:
             return
-        off = {r.get(scheme.label) for items in self._rows.values() for rows in items.values() for r in rows
-               if r.get(scheme.label) is not None and not is_number(r.get(scheme.label))}
+        off = {v for v in labels if not is_number(v)}
         if off:
             raise errors.labels_off_the_scale(scheme.level, off)
+
+    # The headline follows the declared scale, not the look of the labels: numbers without a declared scale stay
+    # nominal labels, with a hint to declare one.
+    def _hint_numeric_labels(self) -> None:
+        scheme = self.scheme
+        if not scheme.single or scheme.level != "nominal" or scheme.order is not None:
+            return
+        labels = {r.get(scheme.label) for items in self._rows.values() for rows in items.values() for r in rows}
+        labels.discard(None)
+        numbers = {v for v in labels if is_number(v) or (isinstance(v, str) and _reads_as_number(v))}
+        if len(labels) >= 3 and numbers == labels:
+            warnings.warn(f"the {len(labels)} labels are numbers but the scale is nominal, so every difference counts "
+                          f"in full and the headline is Cohen's kappa; if they lie on a scale, declare it with "
+                          f"am.labels(level='interval') (or 'ordinal' or 'ratio'), --level on the command line",
+                          UserWarning, stacklevel=3)
 
     def _warn_off_scale(self) -> None:
         scheme = self.scheme
@@ -199,6 +257,22 @@ class Agreement:
         warnings.warn(f"no two annotators share an item, so no agreement can be computed; item ids must be equal "
                       f"across annotators (first items: {examples})", UserWarning, stacklevel=3)
 
+    def _warn_low_overlap(self, min_shared: float) -> None:
+        low, shared_any = [], False
+        for a, b in combinations(self._units, 2):
+            shared = len(self._units[a].keys() & self._units[b].keys())
+            fewer = min(len(self._units[a]), len(self._units[b]))
+            shared_any = shared_any or shared > 0
+            if fewer and shared < min_shared * fewer:
+                low.append(f"{a} and {b} ({shared} of {fewer})")
+        if low and shared_any:
+            share = "half" if min_shared == 0.5 else f"{min_shared:.0%}"
+            more = f" and {len(low) - 3} more" if len(low) > 3 else ""
+            warnings.warn(f"{len(low)} pair(s) of annotators share fewer than {share} of the items of whichever "
+                          f"annotated fewer: {', '.join(low[:3])}{more}; their agreement rests on those items only, so "
+                          f"check that item ids match (min_shared= sets the share, 0 turns this warning off)",
+                          UserWarning, stacklevel=3)
+
     def _warn_merged_mentions(self) -> None:
         if "text" not in self.span_modes.values():
             return
@@ -234,6 +308,46 @@ class Agreement:
         if item in done:
             raise errors.duplicate_item(annotator, item)
         done[item] = rows
+
+    def _variant_key(self, field: str, span):
+        try:
+            return span.key(self.span_modes[field], normalize=self.scheme.normalize_text)
+        except errors.SpanError:
+            return None                               # an alternative without what this field is compared by
+
+    # Alternative spans: within an item, the spans that share a key with an alternative of another span get one key,
+    # so that two units match if any span of one matches any span of the other. Matching through alternatives is
+    # transitive within an item: x ~ y and y ~ z make x ~ z.
+    def _alternative_keys(self) -> dict:
+        rows_of: dict = {}
+        for items in self._rows.values():
+            for item, rows in items.items():
+                rows_of.setdefault(item, []).extend(rows)
+        out = {}
+        for item, rows in rows_of.items():
+            parent: dict = {}
+
+            def root(node):
+                while parent.setdefault(node, node) != node:
+                    parent[node] = parent[parent[node]]
+                    node = parent[node]
+                return node
+
+            for row in rows:
+                for f in self.scheme.spans:
+                    span = row.get(f)
+                    if span is None or not span.alternatives:
+                        continue
+                    keys = [k for k in (self._variant_key(f, v) for v in span.variants) if k is not None]
+                    for key in keys[1:]:
+                        parent[root((f, key))] = root((f, keys[0]))
+            if parent:
+                groups: dict = {}
+                for node in parent:
+                    groups.setdefault(root(node), []).append(node)
+                out[item] = {node: min((k for _, k in group), key=sort_key)
+                             for group in groups.values() if len(group) > 1 for node in group}
+        return out
 
     def _decide_span_modes(self) -> dict[str, str]:
         return {f: self._span_mode(f) for f in self.scheme.spans}
@@ -285,7 +399,8 @@ class Agreement:
     @classmethod
     def read(cls, source, scheme=None, *, degenerate: str = "nan", bootstrap: int = DEFAULT_BOOTSTRAP,
              seed: int = DEFAULT_SEED, confidence: float = DEFAULT_CONFIDENCE, min_overlap: float = 0.0,
-             intervals: str = "headline", ci_method: str = "percentile", **layout):
+             intervals: str = "headline", ci_method: str = "percentile", lenient: str = "containment",
+             min_shared: float = 0.5, **layout):
         """
         Read annotation files and build an `Agreement` in one step.
 
@@ -298,7 +413,7 @@ class Agreement:
             The file or files to read.
         scheme : Scheme or str, optional
             The annotation scheme.
-        degenerate, bootstrap, seed, confidence, min_overlap, intervals, ci_method
+        degenerate, bootstrap, seed, confidence, min_overlap, intervals, ci_method, lenient, min_shared
             As in `Agreement`.
         **layout
             Layout arguments of `agreemint.read` (``item``, ``annotator``, ``fields``, ``units``,
@@ -311,7 +426,8 @@ class Agreement:
         from .io import read
         scheme = resolve_scheme(scheme)
         return cls(read(source, scheme, **layout), scheme, degenerate=degenerate, bootstrap=bootstrap, seed=seed,
-                   confidence=confidence, min_overlap=min_overlap, intervals=intervals, ci_method=ci_method)
+                   confidence=confidence, min_overlap=min_overlap, intervals=intervals, ci_method=ci_method,
+                   lenient=lenient, min_shared=min_shared)
 
     @property
     def annotators(self) -> list:
@@ -346,6 +462,66 @@ class Agreement:
         items = self._pair_items(a, b) if items is None else sorted_values(items)
         return [(self._units[a][i], self._units[b][i]) for i in items]
 
+    def _texts_of(self, a, b, items=None) -> list | None:
+        """The item texts in the order of `_pairs`, or None when no text is known."""
+        if not self.texts:
+            return None
+        items = self._pair_items(a, b) if items is None else sorted_values(items)
+        return [self.texts.get(i) for i in items]
+
+    @property
+    def summary(self):
+        """
+        The read summary: annotators, items, units per item, the layout and field mapping of the files (when the
+        data come from `agreemint.read`) and how units are compared, the parts of the signature that say it
+        (matching rule, offsets and anchoring, normaliser). The command line prints it after reading.
+
+        Returns
+        -------
+        ReadSummary
+        """
+        from . import signature as sig
+        from .summary import ReadSummary
+        comparison = {}
+        if not self.scheme.single:
+            comparison["match"] = "exact"
+            if self.span_modes:
+                if self.scheme.span_identity:
+                    rule = sig._match(self, "lenient_f1").removeprefix("lenient").lstrip(":,")
+                    comparison["match"] += f"; lenient F1: {rule or 'any overlap'}"
+                comparison["offsets"] = sig._offsets(self, "exact_f1")
+                comparison["norm"] = sig._norm(self)
+                if self.texts and "text" in self.span_modes.values():
+                    found = self.anchoring()
+                    comparison["anchored"] = (found["anchored_units"], found["text_units"])
+        return ReadSummary.of(self._rows, self.scheme, layout=self._source["layout"], fields=self._source["fields"],
+                              notes=self._source["notes"], comparison=comparison)
+
+    def anchoring(self) -> Metrics:
+        """
+        How many units lenient matching can anchor in the item text: those whose span texts all occur exactly once
+        in the text of their item (see ``texts``).
+
+        Returns
+        -------
+        Metrics
+            ``anchored_units`` and ``text_units``, the units with at least one span compared by text in an item whose
+            text is known, over all annotators.
+        """
+        positions = [k for k, f in enumerate(self.scheme.fields) if self.span_modes.get(f) == "text"]
+        anchored = total = 0
+        for items in self._units.values():
+            for item, units in items.items():
+                text = self.texts.get(item)
+                if text is None or not positions:
+                    continue
+                for row in units.rows:
+                    spans = [row.spans[k] for k in positions if row.spans[k] is not None]
+                    if spans:
+                        total += 1
+                        anchored += all(anchor(text, s.text) is not None for s in spans)
+        return Metrics(anchored_units=anchored, text_units=total)
+
     def _annotator_pairs(self, a=None, b=None) -> list[tuple]:
         if (a is None) != (b is None):
             raise errors.one_annotator_given()
@@ -355,13 +531,13 @@ class Agreement:
     # after a first result computes them again; results on a subset of items (blocks) are not cached.
     def _metrics(self, a, b, bootstrap=0, items=None) -> dict:
         key = (a, b, bootstrap, self.degenerate, self.seed, self.confidence, self.min_overlap, self.intervals,
-               self.ci_method)
+               self.ci_method, self.lenient)
         if items is None and key in self._cache:
             return self._cache[key]
         res = compare(self._pairs(a, b, items), self.scheme, degenerate=self.degenerate,
                       bootstrap=bootstrap, seed=self.seed, span_modes=self.span_modes,
                       confidence=self.confidence, min_overlap=self.min_overlap, intervals=self.intervals,
-                      ci_method=self.ci_method)
+                      ci_method=self.ci_method, lenient=self.lenient, texts=self._texts_of(a, b, items))
         if items is None:
             self._cache[key] = res
         return res
@@ -387,8 +563,12 @@ class Agreement:
             headline measure named by ``score_metric``, see `Scheme.headline`), the chance-corrected
             coefficients on the union of units (except for open presence tasks), ``observed_agreement``,
             ``macro_f1`` and ``item_agreement``; for structured schemes also ``detection_f1``,
-            ``exact_f1``, ``label_agreement_matched``, ``label_kappa_matched``, ``lenient_f1`` (span
-            schemes) and ``element_f1`` (one F1 per field). With bootstrap, ``score_ci`` and
+            ``exact_f1``, ``matched_pairs``, ``label_agreement_matched`` and ``label_kappa_matched`` (the
+            label of matched units), ``<attribute>_agreement``, ``<attribute>_kappa`` and ``<attribute>_pairs``,
+            ``lenient_f1`` (span schemes), ``value_set_f1`` (one F1 per identity field, see `value_set_f1`),
+            ``conditional_agreement`` and ``conditional_pairs`` (one value per field, see
+            `conditional_agreement`) and, for directed relations, ``direction_agreement`` and
+            ``direction_pairs``. With bootstrap, ``score_ci`` and
             ``detection_f1_ci`` hold intervals (and ``cohen_kappa_ci`` when the headline is exact-tuple
             F1; with ``intervals="all"``, every measure the bootstrap can recompute has its ``*_ci``),
             ``*_ci_undefined`` the number of resamples left out because the statistic was undefined,
@@ -439,9 +619,10 @@ class Agreement:
 
     def score(self, a=None, b=None) -> float:
         """
-        The headline score: Cohen's kappa for single-label schemes and schemes with a universe (quadratic
-        weighted kappa for ordinal labels); otherwise exact-tuple F1, or detection F1 for presence schemes (see
-        `Scheme.headline`).
+        The headline score (`Scheme.headline`): by convention Cohen's kappa for single-label schemes and schemes
+        with a universe (quadratic weighted kappa for ordinal labels, Krippendorff's alpha for labels on an interval
+        or ratio scale); otherwise exact-tuple F1, or detection F1 for presence schemes. ``headline=`` on the scheme
+        sets another.
 
         Parameters
         ----------
@@ -545,9 +726,16 @@ class Agreement:
         """
         return self._scalar("label_kappa_matched", a, b)
 
-    def element_f1(self, a=None, b=None) -> dict[str, float]:
+    def value_set_f1(self, a=None, b=None) -> dict[str, float]:
         """
-        F1 per field: for each field, the distinct values each annotator used in an item are compared.
+        Value-set F1 of each identity field: the distinct values each annotator used for the field in an item are
+        compared as sets.
+
+        Only identity fields get it. The label and the attributes are compared on matched units instead
+        (``label_agreement_matched``, ``<attribute>_agreement``): as sets, two annotators who give two units
+        opposite polarities would agree completely. Relation arguments are compared after orientation (see
+        `Scheme`): a directed type keeps the order written, so head and tail are those of the annotator, and when no
+        type has a direction the two arguments are one field, ``argument``.
 
         Parameters
         ----------
@@ -557,9 +745,53 @@ class Agreement:
         Returns
         -------
         dict
-            ``{field: F1}``. A low value points at the field annotators disagree on.
+            ``{field: F1}``.
         """
-        return {f: self._scalar("element_f1", a, b, sub=f) for f in self.scheme.compared_fields}
+        return {f: self._scalar("value_set_f1", a, b, sub=f) for f in self.scheme.value_set_fields}
+
+    def combination_f1(self, a=None, b=None) -> dict[str, float]:
+        """
+        Tuple F1 with each of the scheme's combinations of fields as the identity (``combinations`` of `Scheme`),
+        such as the F1 of (category, polarity) pairs in TASD: units are matched on those fields alone, the rows that
+        share them in an item forming one unit.
+
+        Parameters
+        ----------
+        a, b : hashable, optional
+            Two annotators, or neither for the mean over pairs.
+
+        Returns
+        -------
+        dict
+            ``{"category+polarity": F1, ...}``.
+        """
+        return {name: self._scalar("combination_f1", a, b, sub=name)
+                for name in ("+".join(group) for group in self.scheme.combinations)}
+
+    def conditional_agreement(self, a=None, b=None) -> dict[str, Metrics]:
+        """
+        Agreement on each field among the units matched on all the other fields.
+
+        For a field f, units are matched on every other field of the tuple, and the share of matched pairs that
+        also agree on f is its conditional agreement: tuple F1 divided by the tuple F1 that leaves f out, when no
+        annotator repeats a tuple. The field with the lowest value is the one annotators disagree on most once
+        everything else agrees.
+
+        Parameters
+        ----------
+        a, b : hashable, optional
+            Two annotators, or neither for the mean over pairs.
+
+        Returns
+        -------
+        dict
+            ``{field: Metrics}`` with ``conditional_agreement`` and ``pairs``, the number of matched pairs behind it
+            (the mean over pairs, without two annotators).
+        """
+        key = "conditional_agreement"
+        return {f: Metrics(conditional_agreement=self._scalar(key, a, b, sub=f),
+                           pairs=self._scalar("conditional_pairs", a, b, sub=f))
+                for f in self.scheme.conditional_fields}
 
     def _finished_by_all(self) -> list:
         return [i for i in self.items if all(i in self._units[a] for a in self.annotators)]
@@ -780,7 +1012,7 @@ class Agreement:
 
         def measure(x, y):
             return annotation_distance(x, y, self.scheme, distance, span_modes=self.span_modes,
-                                       min_overlap=self.min_overlap)
+                                       min_overlap=self.min_overlap, lenient=self.lenient)
 
         within = [[measure(x, y) for x, y in combinations(units, 2)] for units in annotations]
         within_sum, within_n = np.array([sum(d) for d in within]), np.array([float(len(d)) for d in within])
@@ -839,8 +1071,9 @@ class Agreement:
         ----------
         metric : str
             The pairwise measure: ``"score"`` (the headline, see `Scheme.headline`) or any measure the
-            bootstrap can recompute: ``"detection_f1"``, ``"exact_f1"``, ``"lenient_f1"``, ``"element_f1"``
-            (one value per field), ``"cohen_kappa"`` (kappa on the union of units, or on the labels for
+            bootstrap can recompute: ``"detection_f1"``, ``"exact_f1"``, ``"lenient_f1"``, ``"value_set_f1"`` and
+            ``"conditional_agreement"`` (one value per field), ``"cohen_kappa"`` (kappa on the union of units, or on
+            the labels for
             single-label schemes), ``"weighted_kappa_quadratic"``, ``"label_agreement_matched"``,
             ``"label_kappa_matched"``, ... (see `agreemint.compare.INTERVAL_METRICS`).
         bootstrap : int, optional
@@ -858,8 +1091,8 @@ class Agreement:
         Metrics
             ``<metric>`` (the mean over pairs), ``<metric>_ci``, ``<metric>_ci_undefined`` if any resample
             was undefined, ``n_pairs``, ``score_metric`` when the metric is the headline, and
-            ``ci_annotators`` when the annotators were resampled. For ``"element_f1"``, the mean and the
-            interval are dicts with one entry per field.
+            ``ci_annotators`` when the annotators were resampled. For a measure with one value per field (or per
+            combination of fields), the mean and the interval are dicts with one entry per field.
 
         Examples
         --------
@@ -882,9 +1115,10 @@ class Agreement:
         pairs = self._shared_pairs()
         if key not in self._metrics(*pairs[0]):
             raise errors.metric_not_applicable(metric, self.scheme.name)
-        fields = self.scheme.compared_fields if metric == "element_f1" else [None]
+        per_field = metric in PER_FIELD
+        fields = list(self._metrics(*pairs[0])[key]) if per_field else [None]
         means = {f: self._scalar(key, sub=f) for f in fields}
-        metrics = Metrics({metric: means if metric == "element_f1" else means[None]})
+        metrics = Metrics({metric: means if per_field else means[None]})
         if metric == "score":
             metrics["score_metric"] = key
         metrics["n_pairs"] = len(pairs)
@@ -901,7 +1135,7 @@ class Agreement:
                 jackknife = pair_mean_jackknife(parts, len(items)) if self.ci_method == "bca" else None
                 cis[f], undefined[f] = interval(samples, self.confidence, method=self.ci_method, estimate=means[f],
                                                 jackknife=jackknife)
-            if metric == "element_f1":
+            if per_field:
                 metrics[f"{metric}_ci"] = cis
                 if any(undefined.values()):
                     metrics[f"{metric}_ci_undefined"] = {f: n for f, n in undefined.items() if n}
@@ -927,7 +1161,8 @@ class Agreement:
         for a, b in pairs:
             shared = self._pair_items(a, b)
             statistic = pair_statistic(self._pairs(a, b, shared), self.scheme, key, degenerate=self.degenerate,
-                                       span_modes=self.span_modes, min_overlap=self.min_overlap, field=field)
+                                       span_modes=self.span_modes, min_overlap=self.min_overlap, field=field,
+                                       lenient=self.lenient, texts=self._texts_of(a, b, shared))
             parts.append((statistic, [position[i] for i in shared]))
         return parts
 
@@ -985,7 +1220,9 @@ class Agreement:
         out = {"block_change": scores[1] - scores[0]}
         if rounds:
             samples = [score_samples(self._pairs(reference, name, chunk), self.scheme, rounds=rounds, seed=seed,
-                                     degenerate=self.degenerate, span_modes=self.span_modes)
+                                     degenerate=self.degenerate, span_modes=self.span_modes,
+                                     min_overlap=self.min_overlap, lenient=self.lenient,
+                                     texts=self._texts_of(reference, name, chunk))
                        for chunk, seed in ((first, self.seed), (last, self.seed + 1))]
             out["block_change_ci"], undefined = interval(samples[1] - samples[0], self.confidence)
             if undefined:
@@ -1205,12 +1442,18 @@ class Agreement:
         Returns
         -------
         Report
-            Prints as text; `Report.to_dict` and `Report.to_frame` convert it.
+            The headline first, then the diagnostics, the agreement per label (`per_label`, except for presence
+            schemes and for labels on an interval or ratio scale, which are points on the scale rather than
+            categories) and the coefficients over all annotators, each with its signature. Prints as text;
+            `Report.to_dict` and `Report.to_frame` convert it.
         """
         rounds = self._rounds(bootstrap)
         pairs = {(a, b): self.pair(a, b, bootstrap=rounds) for a, b in combinations(self.annotators, 2)
                  if self._pair_items(a, b)}
-        return Report(self, pairs, Metrics(mean_over_pairs(pairs)), self._dataset_metrics(), bootstrap=rounds)
+        categories = not self.scheme.presence and self.scheme.level not in ("interval", "ratio")
+        labels = self.per_label(bootstrap=rounds) if pairs and categories else None
+        return Report(self, pairs, Metrics(mean_over_pairs(pairs)), self._dataset_metrics(), bootstrap=rounds,
+                      labels=labels)
 
     def _dataset_metrics(self) -> Metrics:
         # Open presence tasks have no labels and no true negatives, so alpha and Fleiss' kappa do not apply.

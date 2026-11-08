@@ -130,6 +130,25 @@ def non_numeric_alpha(level) -> CoefficientError:
     return CoefficientError(f"{level} alpha needs numeric values")
 
 
+def ratio_needs_positive(values) -> CoefficientError:
+    """CoefficientError: "ratio alpha needs strictly positive values: ... (got <values>)"."""
+    return CoefficientError(f"ratio alpha needs strictly positive values: its distance ((a - b) / (a + b))^2 is "
+                            f"undefined when a + b = 0 (got {', '.join(_reprs(values)[:5])}); use level='interval' for "
+                            f"a scale without a true zero")
+
+
+def token_not_in_text(token, at, text) -> SpanError:
+    """SpanError: "token <token> is not found after character <at> of the item text <text>"."""
+    preview = text if len(text) <= PREVIEW else text[:PREVIEW] + "..."
+    return SpanError(f"token {token!r} is not found after character {at} of the item text {preview!r}; the tokens must "
+                     f"come from this text, in order")
+
+
+def token_range(start, end, n_tokens) -> SpanError:
+    """SpanError: "tokens <start> to <end> are not a range of the <n> tokens"."""
+    return SpanError(f"tokens {start} to {end} are not a range of the {n_tokens} tokens (end exclusive)")
+
+
 def span_without_offsets(text) -> SpanError:
     """SpanError: "span <text> has no offsets (span_key='offsets')"."""
     return SpanError(f"span {text!r} has no offsets (span_key='offsets')")
@@ -231,6 +250,17 @@ def bad_symmetric_groups() -> SchemeError:
     return SchemeError("symmetric groups must have equal length and start with a span field")
 
 
+def inverses_need_relations() -> SchemeError:
+    """SchemeError: "inverses apply to relation schemes, with two argument groups (symmetric=) and a label"."""
+    return SchemeError("inverses apply to relation schemes, with two argument groups (symmetric=) and a label")
+
+
+def inverse_loop(kind, inverse) -> SchemeError:
+    """SchemeError: "inverses name one type of each pair: <kind> -> <inverse> turns back; ..."."""
+    return SchemeError(f"inverses name one type of each pair: {kind!r} -> {inverse!r} turns back; give "
+                       f"{{{kind!r}: {inverse!r}}} alone, so that one of the two types remains")
+
+
 def universe_mismatch(entry, identity) -> SchemeError:
     """SchemeError: "universe entry <entry> does not match identity <identity>"."""
     return SchemeError(f"universe entry {entry!r} does not match identity {identity}")
@@ -253,6 +283,14 @@ def single_label_expected(annotation) -> AnnotationError:
 def too_many_elements(element, fields) -> AnnotationError:
     """AnnotationError: "<element> has more elements than the fields <fields>"."""
     return AnnotationError(f"{element!r} has more elements than the fields {fields}")
+
+
+def ambiguous_aliases(field, keys) -> ReadError:
+    """ReadError: "field <field> could be any of <keys>: ...; say which with --field <field>=<column> ..."."""
+    shown = " and ".join(_reprs(keys))
+    which = "both" if len(keys) == 2 else "all"
+    return ReadError(f"field {field!r} could be read from {shown}, which are {which} other names of it; say which "
+                     f"with --field {field}=<column> on the command line or fields={{{field!r}: '<column>'}} in Python")
 
 
 def no_scheme_fields(element, fields) -> AnnotationError:
@@ -388,6 +426,17 @@ def bad_tuple_line(path, number) -> ReadError:
 def token_index_out_of_range(path, number, n_tokens) -> ReadError:
     """ReadError: "<path>, line <number>: a token index is outside the <n_tokens> tokens of the sentence"."""
     return ReadError(f"{path}, line {number}: a token index is outside the {n_tokens} tokens of the sentence")
+
+
+def bad_acos_line(path, number, quad) -> ReadError:
+    """ReadError: "<path>, line <number>: <quad> is not an ACOS quadruple (a_start,a_end CATEGORY 0|1|2 ...)"."""
+    return ReadError(f"{path}, line {number}: {quad!r} is not an ACOS quadruple "
+                     f"(a_start,a_end CATEGORY 0|1|2 o_start,o_end)")
+
+
+def no_typesystem(path) -> ReadError:
+    """ReadError: "<path>: no TypeSystem.xml in its folder; put the type system INCEpTION exports next to it"."""
+    return ReadError(f"{path}: no TypeSystem.xml in its folder; put the type system INCEpTION exports next to it")
 
 
 def choose_webanno_layer(path, choices) -> ReadError:

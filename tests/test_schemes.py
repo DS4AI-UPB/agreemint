@@ -1,3 +1,6 @@
+import doctest
+from pathlib import Path
+
 import pytest
 
 import agreemint as am
@@ -52,6 +55,33 @@ def test_identity_defaults_and_headline():
     assert am.acsa(["food"]).headline == "cohen_kappa" and am.acsa().headline == "exact_f1"
     assert am.labels().headline == "cohen_kappa"
     assert am.acsa().attributes == ("implicit",)
+
+
+def test_each_preset_declares_one_headline_and_a_short_list_of_diagnostics():
+    for name, preset in am.PRESETS.items():
+        scheme = preset()
+        assert scheme.headline == scheme.default_headline in scheme.headline_choices, name
+        assert scheme.headline not in scheme.diagnostics and len(scheme.diagnostics) <= 12, name
+    for name in ("aste", "tasd", "asqp", "acos"):                       # exact tuple F1, as in their evaluation
+        assert am.PRESETS[name]().headline == "exact_f1"
+    changed = am.aste(headline="lenient_f1")                           # changed only explicitly
+    assert changed.headline == "lenient_f1" and "exact_f1" in changed.diagnostics
+    assert changed.with_(case_sensitive=True).headline == "lenient_f1"  # kept by with_
+    assert "headline='lenient_f1'" in repr(changed) and "headline" not in repr(am.aste())
+    assert am.aste().with_(headline="detection_f1").headline == "detection_f1"
+    with pytest.raises(am.errors.OptionError, match="headline must be .cohen_kappa"):
+        am.labels(headline="exact_f1")                                 # not a measure of one label per item
+
+
+def test_another_headline_keeps_the_convention_among_the_diagnostics():
+    assert am.labels(headline="krippendorff_alpha").diagnostics[0] == "cohen_kappa"
+    assert am.labels(level="interval", headline="cohen_kappa").diagnostics[0] == "krippendorff_alpha"
+    assert am.labels(order=[1, 2, 3], headline="cohen_kappa").diagnostics[0] == "weighted_kappa_quadratic"
+    assert am.ate(headline="exact_f1").diagnostics[0] == "detection_f1"
+    assert am.labels().diagnostics == ("krippendorff_alpha", "gwet_ac1", "observed_agreement")    # by default
+    data = {"A": {i: "xyz"[i % 3] for i in range(9)}, "B": {i: "xyz"[i * 2 % 3] for i in range(9)}}
+    report = am.Agreement(data, am.labels(headline="krippendorff_alpha"), bootstrap=0).report()
+    assert [k for k, _ in report.measures()][:2] == ["krippendorff_alpha", "cohen_kappa"]
 
 
 def test_scheme_validation():
@@ -114,6 +144,17 @@ def test_relation_direction():
     assert next(iter(u.units.values())).cls == "other"
 
 
+def test_value_set_fields_pool_the_arguments_only_of_undirected_relations():
+    assert am.relations(directed=False).value_set_groups == {"argument": ("head", "tail")}
+    assert am.relations().value_set_fields == ("head", "tail")
+    events = am.tuples(["trigger", "event", "argument", "role"], label="role", spans=["trigger", "argument"],
+                       attributes=["event"])
+    assert events.value_set_groups == {"trigger": ("trigger",), "argument": ("argument",)}
+    many = am.atsa(aliases={"a1": "polarity", "a2": "polarity", "a3": "polarity"})
+    with pytest.raises(am.errors.ReadError, match="which are all other names"):
+        many.resolve_keys(["aspect", "a1", "a2", "a3"])
+
+
 def test_presence_and_unlabeled():
     s = am.ate()
     u = s.units([s.normalize(r) for r in s.rows(["pizza"])], {"aspect": "text"})
@@ -166,3 +207,22 @@ def test_categories_are_numbers_on_a_numeric_scale():
     assert am.labels(level="interval", categories=["1", "2.5"]).categories == (1, 2.5)
     assert am.labels(order=[1, 2, 3], categories=["1", "2", "3", "4"]).categories == (1, 2, 3, 4)
 
+
+
+def _readme_block(heading: str) -> str:
+    text = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
+    section = text[text.index(heading):]
+    return section[section.index("```pycon") + len("```pycon"):].split("```", 1)[0]
+
+
+def test_readme_category_inside_or_outside_the_tasd_identity():
+    block = _readme_block("### Category inside the unit (TASD, ASQP)")
+    test = doctest.DocTestParser().get_doctest(block, {"am": am}, "README", "README.md", 0)
+    runner = doctest.DocTestRunner(optionflags=doctest.NORMALIZE_WHITESPACE)
+    runner.run(test)
+    assert runner.failures == 0 and runner.tries >= 5
+    # the two limits: NULL targets share one identity, and one target can carry several categories
+    view = am.tasd().with_(attributes=("category",))
+    nulls = [("NULL", "SERVICE#GENERAL", "negative"), ("NULL", "AMBIENCE#GENERAL", "negative")]
+    units = am.Agreement({"A": {1: nulls}, "B": {1: nulls[:1]}}, view, bootstrap=0).pair("A", "B")
+    assert units.units_a == 1 and units.category_agreement == 0.0     # merged into one unit with two categories

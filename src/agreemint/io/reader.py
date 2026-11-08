@@ -10,7 +10,7 @@ from pathlib import Path
 from .. import errors
 from ..schemes import resolve_scheme
 from ..utils import check_choice
-from .collect import DUPLICATE_MODES, MISSING_MODES, Collector
+from .collect import DUPLICATE_MODES, MISSING_MODES, Annotations, Collector
 from .formats import DISCONTINUOUS_MODES
 from .layouts import read_source
 from .presets import PRESETS
@@ -65,7 +65,7 @@ def read(source, scheme=None, *, item=None, annotator=None, units=None, fields=N
          recode: Mapping | None = None, where: Callable | None = None, text=None, record=None,
          sheet=None, tags=None, format: str | None = None, preset: str | None = None,
          missing: str = "empty", duplicates: str = "merge", discontinuous: str = "join",
-         layer: str | None = None, layout=None) -> dict:
+         layer: str | None = None, layout=None) -> Annotations:
     """
     Read annotations from files, folders, data frames or lists of records.
 
@@ -142,8 +142,14 @@ def read(source, scheme=None, *, item=None, annotator=None, units=None, fields=N
 
     Returns
     -------
-    dict
-        ``{annotator: {item: annotation}}``, ready for `Agreement`.
+    Annotations
+        ``{annotator: {item: annotation}}``, ready for `Agreement`: a dict that also records the layout, where
+        each field was read from (``fields``), the item texts and a ``summary`` of what was read.
+
+    Fields are found the same way in every layout: a field ``fields=`` does not map is read from the column (or
+    key) with its own name, or else from one of its other names (``sentiment`` for ``polarity``, see
+    `Scheme.resolve_keys`). The field's own name wins over an alias, with a note in the summary, and two aliases
+    without the field's own name are an error that asks which one to use.
 
     Raises
     ------
@@ -177,12 +183,17 @@ def read(source, scheme=None, *, item=None, annotator=None, units=None, fields=N
         preset = preset or saved.get("preset")
     opts = _with_preset(opts, preset, scheme)
     collector = Collector(missing, duplicates)
-    for name, src in _sources(source):
+    sources = _sources(source)
+    for name, src in sources:
         read_source(src, name, scheme, opts, collector)
     if not any(collector.out.values()):
         raise errors.no_annotations()
     _warn_about(collector, scheme)
-    return collector.out
+    layout = ", ".join(dict.fromkeys(collector.layouts)) or None
+    if layout and (isinstance(source, Mapping) or len(sources) > 1):
+        layout += ", one file per annotator"
+    return Annotations(collector.out, scheme=scheme, layout=layout, fields=collector.fields, notes=collector.notes,
+                       texts=collector.texts)
 
 
 def _blank(value) -> bool:

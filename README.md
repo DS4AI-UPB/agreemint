@@ -31,11 +31,14 @@ The resulting scores cannot be compared.
    a **label** compared on matched units (the sentiment, the entity type, the relation and its direction), and
    **attributes** checked on the side (an "implicit" flag, argument types). Presets cover classification,
    multi-label, spans, relations and the ABSA tasks (ACSA, ACD, ATSA, ATE, OTE, AOPE, ASTE, TASD, ASQP/ACOS).
-2. **The coefficient.** Kappa needs true negatives. Closed sets (aspect categories, label sets) have them;
-   open span tasks do not, so their headline is pairwise F1. On every structured task agreemint separates the two
-   stages a single number mixes: **detection** (did they mark the same units?) and **labeling** (given a unit
-   both marked, did they label it the same?), plus F1 per field, exact-tuple F1 and lenient (overlapping-span)
-   F1.
+2. **The coefficient.** Each scheme declares **one headline** measure, the convention of its task (exact-tuple
+   F1 for ASTE, TASD, ASQP and ACOS; kappa where there are true negatives; Krippendorff's alpha for a declared
+   interval scale), and a short fixed list of **diagnostics**. On every structured task agreemint separates the
+   two stages a single number mixes: **detection** (did they mark the same units?) and **labeling** (given a unit
+   both marked, did they label it the same?), with agreement on each field among the units that agree on all the
+   others, lenient (overlapping-span) F1 and, for relations, the relation type and direction given the arguments.
+   Every number carries a **signature** of the settings it was computed with, so two numbers are comparable only
+   when their signatures agree.
 3. **The audit.** Bootstrap intervals, Krippendorff's alpha and Fleiss' kappa across all annotators,
    agreement per label, agreement with a reference over time, the items to adjudicate, an HTML report that
    says in words where the disagreement comes from, and the tables and methods paragraph of a paper.
@@ -45,7 +48,7 @@ The resulting scores cannot be compared.
 ```bash
 pip install git+https://github.com/DS4AI-UPB/agreemint
 pip install "agreemint[plot] @ git+https://github.com/DS4AI-UPB/agreemint"   # with PDF/PNG figures
-pip install "agreemint[all] @ git+https://github.com/DS4AI-UPB/agreemint"    # figures, Excel, Parquet, pandas
+pip install "agreemint[all] @ git+https://github.com/DS4AI-UPB/agreemint"    # figures, Excel, Parquet, pandas, XMI
 ```
 
 or, to work on the code:
@@ -58,7 +61,8 @@ pytest -q
 ```
 
 agreemint needs Python 3.11 or later and depends only on NumPy. Figures need matplotlib; Excel and Parquet files
-and `Report.to_frame()` need pandas (with openpyxl or pyarrow).
+and `Report.to_frame()` need pandas (with openpyxl or pyarrow); UIMA CAS XMI files need dkpro-cassis
+(`agreemint[uima]`).
 
 ## Quick start
 
@@ -77,6 +81,15 @@ ag.gwet_ac1()   # 0.660  Gwet's AC1
 ag.observed()   # 0.75   raw agreement
 ```
 
+Ratings on a scale say so, and the headline follows the declared scale, never the look of the labels:
+
+```python
+r = am.Agreement({"ana": {"d1": 1.5, "d2": 4.0, "d3": 2.5, "d4": 3.0},
+                  "ion": {"d1": 1.6, "d2": 3.9, "d3": 2.5, "d4": 3.2}}, am.labels(level="interval"))
+r.score()       # 0.991  Krippendorff's alpha with the interval distance (a - b)^2, the headline
+r.pair("ana", "ion").mean_absolute_difference   # 0.1   the raw size of the differences, in scale units
+```
+
 **Structured annotation** works the same way once you name the scheme. Here, aspect sentiment triplets with
 character offsets:
 
@@ -88,12 +101,21 @@ b = [(("burgers", 4, 11), ("top-notch", 17, 26), "positive"), (("fries", 32, 37)
 ag = am.Agreement({"A": {"s1": a}, "B": {"s1": b}}, am.aste())
 m = ag.pair("A", "B")
 m.detection_f1             # 0.80  2 shared triplets out of 2 + 3
-m.label_agreement_matched  # 0.50  and gave one of the two the same sentiment
+m.label_agreement_matched  # 0.50  and gave one of the two the same sentiment (m.matched_pairs: 2)
 m.exact_f1                 # 0.40  whole triplets that match
-m.element_f1               # {'aspect': 0.8, 'opinion': 0.8, 'polarity': 0.5}
 m.score                    # 0.40  the headline: exact tuple F1 on this open set of triplets
+m.conditional_agreement    # {'aspect': 1.0, 'opinion': 1.0, 'polarity': 0.5}: each field on the units
+                           #   that agree on all the others
+m.value_set_f1             # {'aspect': 0.8, 'opinion': 0.8}: the sets of values of each identity field
 m.cohen_kappa              # 0.25  kappa over the union of triplets ("not marked" = None)
+print(ag.report())         # the headline first, then the diagnostics, each number with its signature
 ```
+
+The signature says how a number was computed, in a fixed order:
+`preset=aste|measure=exact_f1|match=exact|offsets=yes|norm=none|ci=percentile|agreemint=0.1.0`. The headline is
+the task's convention and changes only when you say so, before looking at the results:
+`am.aste(headline="lenient_f1")` in Python, `--headline lenient_f1` on the command line. The convention then stays
+in the report as the first diagnostic.
 
 On 120 simulated reviews annotated by four people, one careful, one who includes determiners in his spans ("the
 pizza"), and one who drifts on sentiment as she goes, [`examples/quickstart.py`](https://github.com/DS4AI-UPB/agreemint/blob/main/examples/quickstart.py) prints:
@@ -104,15 +126,19 @@ detection F1:                    0.729
 lenient F1:                      0.749
 Cohen's kappa over the union:    0.275
 Krippendorff's alpha:            0.361
-element F1:                      {'aspect': 0.729, 'opinion': 0.948, 'polarity': 0.813}
+value-set F1:                    {'aspect': 0.729, 'opinion': 0.948}
+conditional agreement:           {'aspect': 0.77, 'opinion': 1.0, 'polarity': 0.791}
 
-lead vs ana: score 0.873 [0.830, 0.909] on 120 items
-lead vs ion: score 0.459 [0.395, 0.523] on 120 items
-lead vs eva: score 0.678 [0.613, 0.740] on 105 items
+lead vs ana: exact_f1 0.873 [0.830, 0.909] on 120 items
+lead vs ion: exact_f1 0.459 [0.395, 0.523] on 120 items
+lead vs eva: exact_f1 0.678 [0.613, 0.740] on 105 items
 ```
 
-A low score alone would not say why. Opinions agree (F1 0.95) while aspects do not (0.73), and lenient F1 is far
-above exact F1: the annotators find the same aspects but draw their boundaries differently.
+A low score alone would not say why. Among the units that agree on everything else, opinions always agree (1.00)
+while aspects agree least (0.77), and lenient F1 is far above exact F1: the annotators find the same aspects but
+draw their boundaries differently. The second half of the example shows the options of version 0.1.0 at work: with
+spans compared by text and leading articles removed, `lead` and `ion` agree on 0.861 of their triplets instead of
+0.459.
 
 <p align="center"><img src="docs/img/demo.gif" width="800" alt="A Python session computing agreement with agreemint, then the audit page it writes"></p>
 
@@ -132,6 +158,25 @@ data = am.read("triplets.csv", am.aste(),
 ag = am.Agreement(data, am.aste())                  # or in one step: am.Agreement.read("triplets.csv", am.aste(), ...)
 ```
 
+**Field names.** Every layout and command finds a field the same way: in the column (or key) with the field's own
+name, or else in one of its other names (`sentiment` for `polarity`, `target` or `aspect_term` for `aspect`, ...).
+When both are present the field's own name wins and the summary notes the ignored alias; two aliases without the
+field's own name are an error that asks which one to use. Records that leave out the fields they do not fill in,
+as JSON often does, are looked up record by record, and the summary lists every name a field was read from. `fields=` (`--field` on the command line) maps the fields
+you name and leaves the others to be found, so one field under an unusual name is a one-liner:
+
+```python
+data = am.read("pilot.csv", am.aste(), fields={"polarity": "stance"})   # the aspect and opinion are found
+data.summary            # annotators, items, units per item, layout, field mapping and how units are compared
+```
+
+```bash
+agreemint report pilot.csv --scheme aste --field polarity=stance
+```
+
+`read` returns the data with how they were read (`data.layout`, `data.fields`, `data.notes`, `data.texts`), and
+the command line prints that summary before the results. The same mapping is in the report header and its JSON.
+
 The arguments you give pick the layout:
 
 | Your data looks like | Give |
@@ -143,10 +188,12 @@ The arguments you give pick the layout:
 | one file per annotator | `{"ana": "ana.json", "ion": "ion.json"}`, a list of paths, or a glob `"coders/*.csv"` |
 
 Formats come from the extension: **CSV, TSV, JSON, JSON Lines, XML, Excel, Parquet, CoNLL/BIO** (token-per-line
-tags) and **brat** (a folder of `.ann` files), or a pandas DataFrame. **INCEpTION and WebAnno** exports (TSV 3)
-and the `.txt` files of the **ASTE, TASD, ASQP and ACOS** datasets (`sentence####tuples` on each line) are
-recognized from their content. Presets fill in the paths for common tools and datasets, and anything you pass
-overrides them:
+tags), **brat** (a folder of `.ann` files: entities, relations, or events with their role arguments, and the
+attributes of any of them), **UIMA CAS XMI** (as INCEpTION exports it, with `TypeSystem.xml` next to it; `pip
+install "agreemint[uima]"`), or a pandas DataFrame. **INCEpTION and WebAnno** exports (TSV 3), the `.txt` files of
+the **ASTE, TASD, ASQP and ACOS** datasets (`sentence####tuples` on each line) and the original **ACOS TSV** files
+(token positions, `-1,-1` for an implicit aspect or opinion, read as NULL) are recognized from their content.
+Presets fill in the paths for common tools and datasets, and anything you pass overrides them:
 
 ```python
 am.read("export.json", am.spans(), preset="label_studio")       # tasks -> annotations -> result
@@ -159,21 +206,26 @@ am.read({"ana": "brat/ana", "ion": "brat/ion"}, am.relations())  # entities and 
 am.read({"ana": "ana.tsv", "ion": "ion.tsv"}, am.spans())        # INCEpTION; layer="Layer|feature" picks a layer
 am.read({"ana": "ana.txt", "ion": "ion.txt"}, am.aste())         # ASTE-Data-V2: sentence####[([1], [3], 'POS')]
 am.read({"ana": "ana.txt", "ion": "ion.txt"}, am.asqp(), preset="asqp")         # also acos
+am.read({"ana": "rest16_ana.tsv", "ion": "rest16_ion.tsv"}, am.acos())  # ACOS TSV: 1,2 FOOD#QUALITY 2 3,4
+am.read({"ana": "ana/doc.xmi", "ion": "ion/doc.xmi"}, am.atsa(), layer="Aspect|polarity")   # UIMA CAS XMI
+am.read({"ana": "brat/ana", "ion": "brat/ion"}, events)          # events: (trigger, event, argument, role)
 am.read({"ana": "ana.jsonl", "ion": "ion.jsonl"}, am.dimasqp(), preset="dimabsa")   # SemEval-2026 Task 3
 ```
 
 Not sure what the paths are? `print(am.peek("export.json"))` lists every path in the first record with an
 example value, such as `annotations.0.result.0.value.start = 0`. More options: `where=` keeps only some records,
-`text=` fills in span text when a file gives only offsets, `record=` points at the records inside a document,
+`text=` names the item text, which fills in span text when a file gives only offsets, anchors text spans for
+lenient matching and aligns tokens to characters (`tags=` with `text=`: annotators who tokenised the text
+differently get the same character offsets), `record=` points at the records inside a document,
 `sheet=` picks an Excel sheet, `tags=("tokens", "ner_tags")` reads BIO tags stored in JSON, `missing="skip"`
 treats empty annotations as "not done", `duplicates=` says what to do with an item an annotator annotated twice,
 and `discontinuous=` how to read a discontinuous brat entity. If something is not where you said, the error lists
 what the record has, and a field that is empty in every unit read gets a warning.
 
-**Files no preset covers.** `am.io.guess_layout` matches the keys of the first record against the names
-researchers use for each field (`sentiment` or `label` for the polarity, `term` or `target` for the aspect,
-`from` and `to` for its offsets, ...), and `am.io.ask_layout` asks for each field in turn, starting from those
-guesses. Save the answer to reuse it, or write the data in agreemint's own format, one row per unit, which `read`
+**Files no preset covers.** `am.io.guess_layout` (and `agreemint convert`) resolves the field names as `read` does,
+then guesses the fields still missing from the names researchers use for them (`label` for the polarity, `term`
+for the aspect, `from` and `to` for its offsets, ...); `am.io.ask_layout` asks for each field in turn, starting
+from those guesses. `report` and `audit` never guess a layout. Save the answer to reuse it, or write the data in agreemint's own format, one row per unit, which `read`
 takes without options:
 
 ```python
@@ -189,10 +241,14 @@ am.io.write(data, "odd.csv", am.atsa())               # item, annotator, aspect,
 ag.audit("audit.html", reference="lead", block_size=20, threshold=0.6)
 ```
 
-writes one self-contained HTML page (no network; white by default, `theme="dark"` for a dark page) that opens
-with findings in plain language, then the pairwise heatmap, F1 per field, the label confusion matrix, agreement
-per label, agreement with the reference over time, and the disagreements to adjudicate. Every chart has a table
-next to it, a tooltip on each mark, and buttons that download it as a PNG or SVG image.
+writes one self-contained HTML page (no network; white by default, `theme="dark"` for a dark page). It opens with
+the read summary, the headline and its signature, and findings in plain language, then the pairwise heatmap and a
+table with the headline first and the diagnostics after it (their signatures below), agreement on each field
+(conditional agreement, with the matched pairs behind it, and value-set F1), the label confusion matrix,
+agreement per label, agreement with the reference over time, the argument pairs only one annotator linked (for
+relations) and the disagreements to adjudicate. The finding on the weakest field ranks fields by conditional
+agreement. Every chart has a table next to it, a tooltip on each mark, and buttons that download it as a PNG or
+SVG image.
 
 <p align="center"><img src="docs/img/audit.png" width="720" alt="The top of an audit page: headline numbers and findings"></p>
 
@@ -224,7 +280,7 @@ and heatmaps use a single mint gradient. The series colours are checked for colo
 neighbouring colours differ in lightness as well as hue.
 
 <p align="center">
-<img src="docs/img/elements.png" width="420" alt="F1 per field">
+<img src="docs/img/elements.png" width="420" alt="Agreement on each field and by stage">
 <img src="docs/img/blocks.png" width="420" alt="Agreement with the reference over blocks of 20 items">
 </p>
 
@@ -236,12 +292,19 @@ The report gives the tables of a paper and its methods paragraph:
 rep = ag.report()
 print(rep.to_latex(label="tab:agreement"))   # booktabs: one row per pair, the mean over pairs, intervals in brackets
 print(rep.to_markdown())
+rep.to_dict()                                # JSON-ready: every measure with its role, signature, mean and pairs
+rep.to_frame()                               # pandas: one row per number, with its signature
 print(rep.methods())
 ```
 
+Every format puts the headline first, then the diagnostics: the scalar measures as columns, then a table per
+field (value-set F1, conditional agreement and its pairs) and a table per label (specific agreement and, where it
+applies, kappa, as `per_label()` gives them; not for labels on an interval or ratio scale, which are points on the
+scale rather than categories), then the coefficients over all annotators. JSON and `to_frame()` carry
+a signature with every number; text, Markdown and LaTeX print the headline's signature and footnote the others.
 `methods()` writes the paragraph from the run: the unit and the label, how spans were compared, why the headline
-measure was chosen, how the intervals were computed, and the mean score with its interval ("Agreement was
-computed with agreemint 0.1.0 on 120 items annotated by 4 annotators, ...").
+measure was chosen, how the intervals were computed, the mean score with its interval and the headline's signature
+("Agreement was computed with agreemint 0.1.0 on 120 items annotated by 4 annotators, ...").
 
 Everything is also available without writing Python:
 
@@ -250,15 +313,19 @@ agreemint peek export.json                                        # the paths in
 agreemint report ana=ana.conll ion=ion.conll --scheme spans        # one file per annotator
 agreemint report export.json --preset label_studio --scheme atsa --as latex --out table.tex
 agreemint report ratings.csv --order 1,2,3,4,5 --as methods
+agreemint report scores.csv --annotator-columns ana,ion --level interval          # alpha on an interval scale
+agreemint report pilot.csv --scheme aste --field polarity=stance --headline lenient_f1 \
+    --combinations aspect+polarity,opinion+polarity --as json
 agreemint audit export.json --preset label_studio --scheme atsa --out audit.html
 agreemint convert odd.xlsx --scheme atsa --ask --save-layout odd.json --out odd.csv
 agreemint report odd.xlsx --scheme atsa --layout odd.json
 ```
 
-The options are the arguments of `am.read` and `Agreement` (`--item`, `--field aspect=term,from,to`,
-`--bootstrap`, `--ci-method bca`, ...); `agreemint report --help` lists them, and `python -m agreemint` works the
-same way. Without options that say where the values are, `convert` guesses the layout and shows it; with `--ask`
-it asks for each field.
+The options are the arguments of `am.read`, the scheme and `Agreement` (`--item`, `--field aspect=term,from,to`,
+`--level`, `--headline`, `--combinations`, `--lenient`, `--min-shared`, `--bootstrap`, `--ci-method bca`, ...);
+`agreemint report --help` lists them, and `python -m agreemint` works the same way. Each command prints the read
+summary first, on the error stream. Without options that say where the values are, `convert` guesses the layout
+and shows it; with `--ask` it asks for each field.
 
 ## What to use when
 
@@ -266,17 +333,23 @@ it asks for each field.
 |---|---|---|
 | One label per item | `am.labels()`; `cohen`, `alpha`, `fleiss`, `gwet_ac1` | The classic case |
 | Ordered labels (Likert, ratings) | `am.labels(order=[...])`; `weighted_kappa`, `alpha` | Near misses count as partial agreement; quadratic weighted kappa is the headline |
+| Ratings on an interval or ratio scale | `am.labels(level="interval")` or `"ratio"`; `alpha` | Krippendorff's alpha with the scale's distance is the headline, the mean absolute difference the raw diagnostic; numbers alone stay nominal, with a hint |
 | More than three polarities | any labels work; for an ordered scale `am.aste(polarities=[...])` | Adds weighted kappa and ordinal alpha on matched units |
 | Valence-arousal scores (DimABSA) | `am.dimasr()`, `am.dimaste()`, `am.dimasqp()`; `rating_alpha` | RMSE, interval alpha, correlation and continuous F1 on matched units |
 | One label dominates | `gwet_ac1` next to kappa; list the scale with `categories=[...]` | Kappa collapses when one category dominates (the "kappa paradox"); AC1 then counts every category of the scale |
 | Several labels per item | `am.multilabel(labels)` | Gives kappa true negatives over the label set |
 | Spans without labels (ATE, OTE, highlighting) | `am.ate()`, `am.spans(typed=False)`; `f1` | No true negatives: kappa is undefined, pairwise F1 is not |
 | Spans with labels (NER, ATSA) | `am.spans()`, `am.atsa()`; `f1()` **and** `label_kappa()` | Separates finding spans from typing them |
-| Tuples (ASTE, TASD, ASQP/ACOS, AOPE) | the preset; `element_f1`, `f1(kind="exact")` | Shows which field annotators disagree on |
+| Tuples (ASTE, TASD, ASQP/ACOS, AOPE) | the preset; `conditional_agreement`, `value_set_f1`, `f1(kind="exact")` | Shows which field annotators disagree on once the others agree |
+| F1 for some fields only (category + polarity, ...) | `am.tasd(combinations=[("category", "polarity")])`; `combination_f1` | Tuple F1 with that group of fields as the identity, as ABSA papers report it |
+| Category as an attribute (TASD, ASQP) | `am.tasd().with_(attributes=("category",))` | Matches units on the target alone and reports category agreement on them (see [Schemes](#schemes)) |
 | Which labels annotators disagree on | `per_label()` | Specific agreement on each label, with an interval, and the label's kappa against the others where kappa applies |
 | Whole annotations with partial credit | `distance_alpha(distance="lenient")` | Krippendorff's alpha with one minus F1 between annotations as the distance |
 | Boundaries differ | `f1(kind="lenient")` vs `f1(kind="exact")` | Overlapping spans count in the lenient score |
-| Relations | `am.relations()` | Unordered pairs; direction and argument types checked separately |
+| Spans that differ by articles or punctuation | `normalizers=("whitespace", "case", "articles", "punctuation")`; alternatives in a span dict | Equivalent spans match exactly; a unit may list several acceptable spans |
+| Spans given as text, with the item text | `Agreement(..., texts=)` or `read(..., text=)` | Lenient matching anchors each span found once in the text and uses its offsets |
+| Relations | `am.relations()`; `argument_pair_f1`, `relation_agreement`, `direction_agreement` | The argument pairs both linked, then the type and the direction given the arguments; the pairs only one linked are listed |
+| A headline chosen in advance | `headline=` on the scheme, `--headline` | Changed only explicitly, and named in the signature of every number |
 | More than two annotators | `alpha()`; `fleiss()` | Alpha allows missing items; Fleiss needs items everyone did |
 | Against a gold standard or lead | `against(ref, block_size=, threshold=)` | Pass/fail, intervals, learning and drift |
 | Uncertainty over all annotators | `mean_interval()`, `alpha_interval()`, `fleiss_interval()` | Item bootstrap intervals for the mean over pairs, alpha and Fleiss' kappa; `mean_interval(annotators="sampled")` also resamples annotators |
@@ -288,10 +361,10 @@ it asks for each field.
 
 | Preset | Fields (positional order) | Unit identity | Label | Headline |
 |---|---|---|---|---|
-| `labels(order=None)` | label | the item | label | kappa (quadratic weighted kappa with `order`) |
+| `labels(order=None, level=)` | label | the item | label | kappa (quadratic weighted kappa with `order`, interval or ratio alpha with `level`) |
 | `multilabel(labels=None)` | label | label | presence | kappa (with labels) or F1 |
 | `spans(typed=True)` | entity, type | entity span | type | exact F1 |
-| `relations()` | head, head_type, relation, tail, tail_type | unordered {head, tail} | relation + direction | exact F1 |
+| `relations(inverses=)` | head, head_type, relation, tail, tail_type | unordered {head, tail} | relation + direction | exact F1 |
 | `acsa(categories=None)` | category, polarity, implicit | category | polarity | kappa (with categories) or exact F1 |
 | `acd(categories=None)` | category | category | presence | kappa (with categories) or F1 |
 | `atsa()` | aspect, polarity | aspect span | polarity | exact F1 |
@@ -321,11 +394,50 @@ correlation, and `continuous_f1`, which equals DimABSA's cF1 when one annotator 
 `am.tuples(fields, rating="intensity", rating_dims=("intensity",), rating_range=(1, 5))`.
 
 A tuple can be positional (in the order above), a dict keyed by field name (common aliases such as `sentiment`,
-`target` and `head_category` are understood), or, for one-field schemes, the bare value. A span is text
-(`"pizza"`), offsets (`(4, 9)`), both (`("pizza", 4, 9)`) or a dict (`{"term": "pizza", "from": 4, "to": 9}`);
-`"NULL"` or an empty string marks an implicit span. Spans are compared by offsets when every span has them,
-otherwise by case-insensitive text; with text, repeated mentions of the same words in one item become one unit,
-and agreemint warns when that happens.
+`target` and `head_category` are understood, as in every layout), or, for one-field schemes, the bare value. A span
+is text (`"pizza"`), offsets (`(4, 9)`), both (`("pizza", 4, 9)`) or a dict (`{"term": "pizza", "from": 4, "to":
+9}`); `"NULL"` or an empty string marks an implicit span, and `{"text": "service", "alternatives": ["the
+service"]}` lists other acceptable spans: two units match if any span of one matches any span of the other. Spans
+are compared by offsets when every span has them, otherwise by text, normalised by the scheme's `normalizers`
+(whitespace collapsed and case folded by default; add `"articles"`, with a word list in `articles=`,
+`"punctuation"` or any function); with text, repeated mentions of the same words in one item become one unit, and
+agreemint warns when that happens.
+
+**Relations** are oriented before any measure: a symmetric type (`undirected_labels=`, or every type with
+`directed=False`) has its arguments in a canonical order, and `inverses={"has_part": "part_of"}` turns (X,
+has_part, Y) into (Y, part_of, X). A directed type keeps the order written, so head and tail value-set F1 compare
+the heads and tails the annotators wrote; without directed types the two arguments are one field, `argument`.
+Units are the unordered argument pairs, so the report gives argument-pair F1, then the relation type agreement on
+the pairs both annotators linked (`relation_agreement`, `relation_kappa`, `relation_pairs`), the direction
+agreement on those with the same directed type, and the number of pairs only one annotator linked
+(`pairs_only_one`), which the audit lists.
+
+### Category inside the unit (TASD, ASQP)
+
+By default, the aspect category is part of a unit's identity, as in TASD and ASQP evaluation, where a tuple counts
+only if every element matches ([Zhang et al. 2021](https://arxiv.org/pdf/2110.00796)). Two annotators who agree on
+the target and its sentiment but not on its category then share no unit. Moving the category to the attributes
+gives the other view: the matched-units core matches units on the identity that remains (the aspect alone), and
+reports the category on the matched pairs as it reports the polarity, with its agreement, kappa
+(`category_kappa`, or alpha for a category with a declared scale) and the number of pairs:
+
+```pycon
+>>> a = {"s1": [("pasta", "FOOD#QUALITY", "positive")]}
+>>> b = {"s1": [("pasta", "FOOD#STYLE_OPTIONS", "positive")]}
+>>> am.Agreement({"A": a, "B": b}, am.tasd()).pair("A", "B").detection_f1    # identity: aspect + category
+0.0
+>>> view = am.tasd().with_(attributes=("category",))
+>>> view.identity
+('aspect',)
+>>> m = am.Agreement({"A": a, "B": b}, view).pair("A", "B")
+>>> m.matched_pairs, m.category_agreement, m.category_pairs                    # one matched unit, category 0/1
+(1, 0.0, 1)
+```
+
+The attribute view has two limits. Once the category is an attribute, several units with a NULL target in one
+TASD sentence share one identity, so they become one unit and which of their categories would pair with which is
+arbitrary. And one target can carry several categories, which are then joined into one value
+(`FOOD#PRICES|FOOD#QUALITY`) and agree only when both annotators gave the same set.
 
 Any other task is a scheme of your own:
 
@@ -341,17 +453,18 @@ am.Agreement(data, events).report()
 | Task | Functions |
 |---|---|
 | Data | `Agreement(data, scheme)`, `Agreement.read(source, scheme, ...)`, `Agreement.from_long(records, scheme)`; `.annotators`, `.items` |
-| Files | `am.read(source, scheme, item=, annotator=, units=, fields=, group=, annotator_columns=, preset=, layout=, ...)`, `am.peek(source)` |
-| One number | `.score`, `.cohen` (`.kappa`), `.weighted_kappa`, `.scott_pi`, `.gwet_ac1`, `.observed`, `.f1(kind=)`, `.macro_f1`, `.label_kappa`, `.element_f1`, `.alpha(level=)`, `.fleiss`, `.rating_alpha(dim=)`, `.distance_alpha(distance=)` |
+| Files | `am.read(source, scheme, item=, annotator=, units=, fields=, group=, annotator_columns=, text=, preset=, layout=, ...)` (returns the data with `.summary`, `.fields`, `.layout`, `.texts`), `am.peek(source)`; `.summary`, `.anchoring()` of an `Agreement` |
+| One number | `.score`, `.cohen` (`.kappa`), `.weighted_kappa`, `.scott_pi`, `.gwet_ac1`, `.observed`, `.f1(kind=)`, `.macro_f1`, `.label_kappa`, `.value_set_f1`, `.conditional_agreement`, `.combination_f1`, `.alpha(level=)`, `.fleiss`, `.rating_alpha(dim=)`, `.distance_alpha(distance=)` |
+| Options | `Agreement(..., lenient="containment", texts=, min_overlap=, min_shared=0.5, degenerate=)` |
 | Intervals | `Agreement(..., bootstrap=1000, seed=, confidence=0.95, intervals="headline", ci_method="percentile")`; `.mean_interval(metric=, annotators=)`, `.alpha_interval()`, `.fleiss_interval()` |
-| Every metric | `.pair(a, b)`, `.pairs()`, `.report()` (`str`, `.to_dict()`, `.to_frame()`, `.table()`, `.to_markdown()`, `.to_latex()`, `.methods()`) |
+| Every metric | `.pair(a, b)`, `.pairs()`, `.report()` (`str`, `.to_dict()`, `.to_frame()`, `.table()`, `.field_table()`, `.label_table()`, `.to_markdown()`, `.to_latex()`, `.methods()`, `.signature(measure)`) |
 | Reference annotator | `.against(reference, block_size=, threshold=)` |
 | Disagreement | `.disagreements(a, b)`, `.confusion(a, b, matched=)`, `.per_label(a, b)` |
 | Reports and figures | `.audit(path, reference=, block_size=, threshold=, colors=, ramp=, theme="light")`; `.figures(outdir, format="pdf", colors=, ramp=)`; `agreemint.plot`: `pairwise`, `confusion`, `elements`, `blocks` |
 | Colours | `am.set_colors(colors=, ramp=)`, `am.reset_colors()`; `agreemint.colors.to_hex` |
-| Schemes | `labels`, `multilabel`, `spans`, `relations`, `tuples`, `acsa`, `acd`, `atsa`, `ate`, `ote`, `aope`, `aste`, `tasd`, `asqp`/`acos`, `dimasr`, `dimaste`, `dimasqp`; `Scheme(...)`, `.with_(...)` |
+| Schemes | `labels`, `multilabel`, `spans`, `relations`, `tuples`, `acsa`, `acd`, `atsa`, `ate`, `ote`, `aope`, `aste`, `tasd`, `asqp`/`acos`, `dimasr`, `dimaste`, `dimasqp`; `Scheme(...)` with `headline=`, `combinations=`, `normalizers=`, `articles=`, `inverses=`; `.with_(...)`, `.headline`, `.diagnostics` |
 | Coefficients on plain labels | `cohen_kappa`, `scott_pi`, `bennett_s`, `gwet_ac1`, `fleiss_kappa`, `krippendorff_alpha`, `observed_agreement`, `f1`, `macro_f1` |
-| File helpers | `agreemint.io`: `read_records`, `read_labels`, `parse_compact`, `bio_to_spans`, `guess_layout`, `ask_layout`, `save_layout`, `load_layout`, `write`, `PRESETS` |
+| File helpers | `agreemint.io`: `read_records`, `read_labels`, `parse_compact`, `bio_to_spans`, `guess_layout`, `ask_layout`, `save_layout`, `load_layout`, `write`, `PRESETS`; `agreemint.text`: `anchor`, `align_tokens`, `token_span` |
 | Command line | `agreemint peek`, `report`, `audit`, `convert` (also `python -m agreemint`) |
 | Errors | `am.AgreemintError`; specific classes and messages in `agreemint.errors` |
 
@@ -371,13 +484,39 @@ sphinx-build -b html docs docs/_build/html
 * **Undefined coefficients.** When a single category is used throughout, kappa and alpha are undefined and
   agreemint returns `nan`. `Agreement(..., degenerate="one")` returns 1.0 when the agreement is perfect instead,
   as many annotation tools do.
-* **Headline.** Kappa is the headline where it has true negatives: one label per item, or a closed set of units
-  (`acsa(categories)`, `acd(categories)`, `multilabel(labels)`). For one label per item on an ordered scale
-  (`labels(order=[...])`) it is quadratic weighted kappa, which counts near misses as partial agreement;
-  unweighted kappa is still reported. An ordered scale needs its order unless its labels are numbers. On open sets
-  the headline is exact tuple F1, the pairwise F1 that annotation papers report for NER and ABSA, which equals
-  detection F1 times label agreement on matched units when each unit has one label; for presence tasks it is
-  detection F1.
+* **Headline.** Each scheme declares one headline, fixed before anyone looks at the numbers, and a short fixed list
+  of diagnostics (`Scheme.headline`, `Scheme.diagnostics`): flexibility in what gets reported inflates false
+  positives ([Simmons et al. 2011](https://papers.ssrn.com/abstract=1850704)). Kappa is the headline where it has
+  true negatives: one label per item, or a closed set of units (`acsa(categories)`, `acd(categories)`,
+  `multilabel(labels)`). For one label per item on an ordered scale (`labels(order=[...])`) it is quadratic weighted
+  kappa, which counts near misses as partial agreement; unweighted kappa is still reported. An ordered scale needs
+  its order unless its labels are numbers. On a declared interval or ratio scale it is Krippendorff's alpha with
+  the scale's distance (below). On open sets the headline is exact tuple F1, the pairwise F1 that annotation papers
+  report for NER and ABSA (and the only score TASD and ASQP evaluation counts), which equals detection F1 times
+  label agreement on matched units when each unit has one label; for presence tasks it is detection F1. Only
+  `headline=` (`--headline`) changes it, and the convention then comes first among the diagnostics.
+* **Signatures.** Every reported number carries a signature with the preset, the measure, the matching rule,
+  whether spans had offsets (and were anchored), the normaliser, the orientation of relations, the scale and
+  metric, the interval method and the version, in that order, the keys that do not apply left out. Scores became
+  comparable across machine translation papers once sacreBLEU printed such a string
+  ([Post 2018](https://arxiv.org/pdf/1804.08771)); relation extraction papers that compared scores computed under
+  different settings overstated their gains ([Taillé et al. 2020](https://arxiv.org/abs/2009.10684v3)), and papers
+  copy scores from earlier work without checking that they are comparable
+  ([Marie et al. 2021](https://arxiv.org/pdf/2106.15195)). A recent guide to agreement metrics asks for the same
+  transparency, intervals included ([James 2026](https://aclanthology.org/2026.lrec-1.347/)).
+* **Fields on matched units.** The label and the attributes of a unit are compared on the units both annotators
+  marked (agreement, kappa or alpha, and the number of pairs), not as sets of values: as sets, two annotators who
+  gave two triplets opposite polarities would agree completely. This follows Krippendorff's coefficient for the
+  values given to units ([uAlpha](https://mathet.users.greyc.fr/agreement/uAlphaSoftware.pdf)), SemEval-2016's
+  polarity accuracy on gold aspects ([Pontiki et al. 2016](https://preview.aclanthology.org/fix_video/S16-1002.pdf))
+  and ABSA studies that report the layers separately ([DiaASQ](https://arxiv.org/pdf/2211.05705);
+  [Shoes-ACOSI](https://aclanthology.org/2024.findings-emnlp.907.pdf);
+  [arXiv 2508.08125](https://arxiv.org/pdf/2508.08125)). Value-set F1 is kept for identity fields. Conditional
+  agreement on a field is its agreement among the units matched on all the other fields, that is tuple F1 divided
+  by the tuple F1 that leaves the field out; the weakest field is the one with the lowest value. Combinations
+  (`combinations=`) give tuple F1 for any group of fields, as in the tables of
+  [OATS](https://arxiv.org/abs/2309.13297), [ROAST](https://arxiv.org/abs/2405.20274) and
+  [MEMD-ABSA](https://arxiv.org/abs/2306.16956).
 * **Kappa on open span tasks** runs over the units either annotator marked, with "not marked" as a label, as
   is common in the literature, and is still reported (with an interval, `cohen_kappa_ci`). It never contains
   "both said none", so every missed unit lowers it, and it can fall below 0 even when every label agrees; read
@@ -397,9 +536,37 @@ sphinx-build -b html docs docs/_build/html
   with a fixed seed.
 * **Lenient F1** uses a maximum matching between labeled tuples whose spans overlap and whose labels agree, so
   the result does not depend on the order of the tuples, and it has the denominator of exact F1, so it is never
-  below it. Without offsets, two spans overlap when one lies inside the other or the end of one is the start of
-  the other ("the pizza" and "pizza", not "the pizza" and "the service"). `Agreement(..., min_overlap=0.5)`
-  requires an intersection over union of at least 0.5 instead of any overlap.
+  below it. Lenient matching schemes are defined on positions
+  ([nervaluate](https://www.github.com/MantisAI/nervaluate), after SemEval-2013 Task 9.1;
+  [Tsai et al. 2006](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC1402329/)), so without offsets agreemint is
+  conservative: one span must contain the other as whole words ("the pizza" and "pizza", not "the pizza" and "the
+  service"), since an overlap of words may be no overlap in the text and relaxed matching alone accepts non-matches
+  ([REGen 2025](https://arxiv.org/html/2502.16838v2)). `lenient="overlap"` also accepts the end of one being the
+  start of the other. When the item text is known (`texts=`, or `text=` when reading), each span is looked up in
+  it, exactly and case-sensitively: if both spans occur exactly once, their offsets there decide; otherwise
+  containment does (`anchoring()` counts the units anchored). LLM spans often contain, or sit inside, the
+  annotated ones ([Han et al. 2023](https://arxiv.org/pdf/2305.14450); see also
+  [arXiv 2404.11539](https://arxiv.org/pdf/2404.11539)), and one gold span is often not enough
+  ([ZOOM IN-N-OUT](https://arxiv.org/abs/2410.09807)): normalisers and alternative spans cover those cases.
+  `Agreement(..., min_overlap=0.5)` requires an intersection over union of at least 0.5 instead of any overlap.
+* **Scales.** For one label per item on a declared interval or ratio scale, the headline is Krippendorff's alpha
+  with the interval distance (a - b)² or the ratio distance ((a - b) / (a + b))², which handles any number of
+  annotators and missing ratings ([James 2026](https://aclanthology.org/2026.lrec-1.347/)); quadratic weighted
+  kappa approximates the intraclass correlation ([Fleiss and Cohen 1973](https://scilit.net/publications/c21f912b658b08948e919ca41fc8772f)),
+  so interval alpha is its consistent counterpart. The mean absolute difference between annotators, in scale units,
+  is the raw diagnostic, and unweighted kappa stays as a diagnostic only. Ratio values must be strictly positive.
+  Numeric labels without a declared scale stay nominal, with a hint to declare one.
+* **Direction.** The official SemEval-2010 Task 8 score counts the direction
+  ([dos Santos et al. 2015](https://arxiv.org/pdf/1504.06580)), the SemEval-2018 Task 7 scorer ignores it and
+  normalises the order of arguments ([eval.pl](https://www.github.com/Georgetown-IR-Lab/semeval2018-task7/blob/master/eval.pl)),
+  and direction makes (b, a, r) a different triple from (a, b, r)
+  ([Bassignana and Plank 2022](https://aclanthology.org/2022.acl-srw.7)). agreemint treats it as a setting of the
+  scheme and reports it apart: exact-tuple F1 counts a flipped directed relation as a different triple, and
+  direction agreement says how often the pairs both linked with the same type have the same direction. Relation
+  types are compared on the pairs both annotators linked, as
+  [Prodigy advises](https://support.prodi.gy/t/calculating-inter-annotator-agreement-iaa-for-relationships/7389),
+  and the pairs only one linked are counted: re-annotating DocRED found many missing relations
+  ([Huang et al. 2022](https://arxiv.org/abs/2204.07980); [Re-DocRED](https://aclanthology.org/2022.emnlp-main.580/)).
 * **Trends over blocks** against a reference are reported on the audit page only when the bootstrap interval
   of the change from the first to the last block excludes zero (`against(...)["name"].block_change_ci`). Blocks
   follow the order of each annotator's items in the data, and a last block shorter than half a block joins the
@@ -417,8 +584,9 @@ sphinx-build -b html docs docs/_build/html
 * **Reading.** An item that an annotator annotated twice is merged, with a warning (`duplicates="first"`,
   `"last"` or `"error"` instead), and a discontinuous brat entity is read as one span from its first start to
   its last end, with a warning (`discontinuous="first"`, `"split"` or `"error"` instead). agreemint also warns
-  when every annotation read is empty, when a field is empty in every unit, and when annotators write the same
-  item id differently (`1` and `"1"`, `"S1"` and `"s1"`).
+  when every annotation read is empty, when a field is empty in every unit, when annotators write the same
+  item id differently (`1` and `"1"`, `"S1"` and `"s1"`), and when two annotators share fewer than half of the
+  items of whichever annotated fewer (`min_shared=` sets the share, `--min-shared` on the command line).
 * **XML** files are parsed with `defusedxml` when it is installed (`pip install "agreemint[xml]"`), and with
   the standard library's parser otherwise.
 * **Errors** raised by agreemint subclass `am.AgreemintError` as well as the matching built-in exception

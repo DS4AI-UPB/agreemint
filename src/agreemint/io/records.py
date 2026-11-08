@@ -15,7 +15,7 @@ __all__ = ["format_of", "read_records", "read_labels", "frame_records", "is_fram
 
 EXTENSIONS = {"jsonl": "jsonl", "ndjson": "jsonl", "tsv": "tsv", "tab": "tsv", "csv": "csv", "txt": "csv",
               "xml": "xml", "xlsx": "excel", "xlsm": "excel", "xls": "excel", "parquet": "parquet",
-              "pq": "parquet", "conll": "conll", "bio": "conll", "iob": "conll", "json": "json"}
+              "pq": "parquet", "conll": "conll", "bio": "conll", "iob": "conll", "json": "json", "xmi": "xmi"}
 SNIFFED_DELIMITERS = ",;\t|"
 SNIFF_BYTES = 4096
 TABLE_ENGINES = {"excel": "openpyxl", "parquet": "pyarrow"}
