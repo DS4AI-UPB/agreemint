@@ -37,6 +37,10 @@ def _as_number(v):
         number = float(v)
     except ValueError:
         return v
+    if math.isnan(number):
+        return None  # "nan" is how NumPy and pandas write a missing number, not a point on the scale
+    if math.isinf(number):
+        return v  # kept as text, so that a scale of numbers reports it
     return int(number) if number.is_integer() else number
 
 
@@ -68,7 +72,8 @@ class Scheme:
         for ordinal labels, their order. Only for ``single`` schemes.
     categories : every possible label. Gwet's AC1 counts the categories of the scale in its chance
         agreement; by default, these are the values of ``order`` or, without it, the labels that occur
-        in the data. Labels outside the list are still compared.
+        in the data. On an ordinal scale of numbers without ``order``, weighted kappa spaces them one step
+        apart, so that a point nobody used still counts. Labels outside the list are still compared.
     aliases : alternative dict keys for fields, e.g. ``{"sentiment": "polarity"}``.
     defaults : value of a field left empty, e.g. ``{"implicit": False}`` for an unticked flag.
     rating : a field holding a numeric rating of the unit, such as the valence-arousal score of DimABSA.
@@ -115,7 +120,7 @@ class Scheme:
             self._set("symmetric", self._checked_symmetric())
         self._set("undirected_labels", frozenset(self._norm(v) for v in self.undirected_labels))
         if self.order is not None:
-            self._set("order", tuple(self._norm(v) for v in self.order))
+            self._set("order", self._checked_order())
         if self.categories is not None:
             self._set("categories", self._checked_categories())
         if self.universe is not None:
@@ -172,6 +177,17 @@ class Scheme:
         if len(first) != len(second) or first[0] not in self.spans or second[0] not in self.spans:
             raise errors.bad_symmetric_groups()
         return first, second
+
+    def _checked_order(self) -> tuple:
+        order = tuple(self._norm(v) for v in self.order)
+        if self.level not in ("interval", "ratio"):
+            return order
+        # Interval and ratio scales measure distances between numbers: the order is read as numbers, like the labels.
+        order = tuple(_as_number(v) for v in order)
+        off = [v for v in order if not is_number(v)]
+        if off:
+            raise errors.labels_off_the_scale(self.level, off)
+        return order
 
     def _checked_categories(self) -> tuple:
         if self.label is None:
@@ -413,7 +429,8 @@ def labels(*, level: str = "nominal", order: Sequence | None = None, categories:
         headline.
     categories : sequence, optional
         Every possible label, for the chance agreement of Gwet's AC1 (by default, the labels of
-        ``order``, or those that occur in the data).
+        ``order``, or those that occur in the data) and, for ordinal labels without an ``order``, the steps of
+        weighted kappa: with ``categories=[1, 2, 3, 4, 5]``, 2 and 4 are two steps apart even if nobody used 3.
     case_sensitive : bool
         Compare labels as given instead of case-folded.
 

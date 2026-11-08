@@ -50,6 +50,19 @@ def test_palette_and_ramp_defaults_and_overrides():
         am.set_colors(colors=["nope"])
 
 
+def test_setting_one_colour_option_keeps_the_other():
+    am.set_colors(colors=["#123456"])
+    am.set_colors(ramp="#654321")                                           # the colours stay
+    assert co.palette() == ["#123456"] and co.ramp()[2] == "#654321"
+    am.set_colors(colors=["#abcdef"])                                       # the ramp stays
+    assert co.palette() == ["#abcdef"] and co.ramp()[2] == "#654321"
+    with pytest.raises(ValueError):
+        am.set_colors(colors=["#000000"], ramp=["#ffffff"])                  # a one-colour ramp: neither changes
+    assert co.palette() == ["#abcdef"] and co.ramp()[2] == "#654321"
+    am.reset_colors()
+    assert co.palette() == co.DEFAULT_COLORS and co.ramp() == co.DEFAULT_RAMP
+
+
 def test_ink_and_interpolation():
     assert co.ink_on("#ffffff") == "#0b0b0b" and co.ink_on("#0d366b") == "#ffffff"
     assert co.interpolate(["#000000", "#ffffff"], 0.5) == "#808080"

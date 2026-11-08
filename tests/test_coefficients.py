@@ -122,6 +122,18 @@ def test_matches_krippendorff_package(seed):
             kp.alpha(reliability_data=mat, level_of_measurement=level), abs=1e-9)
 
 
+def test_nan_marks_a_missing_value_like_none():
+    kp = pytest.importorskip("krippendorff")
+    nan = np.nan
+    mat = np.array([[1, 2, 3, 3, nan, 1, nan], [1, 2, nan, 3, 2, nan, nan], [nan, 2, 3, 1, 2, 2, nan]])
+    units = mat.T.tolist()                                     # NaN, as NumPy and pandas mark a missing value
+    for level in ("nominal", "ordinal", "interval", "ratio"):
+        assert co.krippendorff_alpha(units, level=level) == pytest.approx(
+            kp.alpha(reliability_data=mat, level_of_measurement=level), abs=1e-9)
+    with_none = [[None if math.isnan(v) else v for v in u] for u in units]
+    assert co.krippendorff_alpha(list(mat.T)) == co.krippendorff_alpha(with_none)   # NumPy floats too
+
+
 @pytest.mark.parametrize("seed", range(10))
 def test_matches_statsmodels_fleiss(seed):
     ir = pytest.importorskip("statsmodels.stats.inter_rater")

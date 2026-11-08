@@ -331,13 +331,19 @@ class Agreement:
             if name not in self._units:
                 raise errors.unknown_annotator(name)
 
-    def _pair_items(self, a, b) -> list:
+    def _items_in_order(self, a, b) -> list:
+        """The items both annotators finished, in the order of ``a``'s data (the order of blocks and disagreements)."""
         self._check_annotators(a, b)
         other = self._units[b]
         return [i for i in self._units[a] if i in other]
 
+    # The bootstrap draws items by their position, so items are sorted before any measure is computed: the same data
+    # give the same intervals whatever their order, and a pair resamples the items as the mean over pairs does.
+    def _pair_items(self, a, b) -> list:
+        return sorted_values(self._items_in_order(a, b))
+
     def _pairs(self, a, b, items=None) -> list[tuple[ItemUnits, ItemUnits]]:
-        items = self._pair_items(a, b) if items is None else items
+        items = self._pair_items(a, b) if items is None else sorted_values(items)
         return [(self._units[a][i], self._units[b][i]) for i in items]
 
     def _annotator_pairs(self, a=None, b=None) -> list[tuple]:
@@ -345,9 +351,11 @@ class Agreement:
             raise errors.one_annotator_given()
         return [(a, b)] if a is not None else list(combinations(self.annotators, 2))
 
-    # Pairwise results are cached per (a, b, bootstrap); results on a subset of items (blocks) are not.
+    # Pairwise results are cached per pair, resamples and settings, so that changing a setting such as min_overlap
+    # after a first result computes them again; results on a subset of items (blocks) are not cached.
     def _metrics(self, a, b, bootstrap=0, items=None) -> dict:
-        key = (a, b, bootstrap)
+        key = (a, b, bootstrap, self.degenerate, self.seed, self.confidence, self.min_overlap, self.intervals,
+               self.ci_method)
         if items is None and key in self._cache:
             return self._cache[key]
         res = compare(self._pairs(a, b, items), self.scheme, degenerate=self.degenerate,
@@ -958,7 +966,7 @@ class Agreement:
                 for name in self.annotators if name != reference}
 
     def _against_one(self, reference, name, rounds, block_size, threshold) -> Metrics:
-        items = self._pair_items(name, reference)
+        items = self._items_in_order(name, reference)
         metrics = Metrics(self._metrics(reference, name, rounds, items)) if items else Metrics(n_items=0)
         if threshold is not None and items:
             metrics["passes"] = passes(metrics["score"], threshold)
@@ -1016,7 +1024,7 @@ class Agreement:
         if len({"item", "label_differs", a, b, f"only_{a}", f"only_{b}"}) < 6:
             raise errors.reserved_annotator_name(a, b)
         out = []
-        for item in self._pair_items(a, b):
+        for item in self._items_in_order(a, b):
             ua, ub = self._units[a][item].units, self._units[b][item].units
             shown = {i: self._show(ua.get(i) or ub[i]) for i in set(ua) | set(ub)}
             both = set(ua) & set(ub)

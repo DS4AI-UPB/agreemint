@@ -213,6 +213,23 @@ def test_min_overlap_must_be_a_proportion(bad):
         am.Agreement(LABELS, min_overlap=bad)
 
 
+def test_a_setting_changed_after_a_first_result_is_used():
+    ag = am.Agreement({"A": {"s": [(("the pizza", 0, 9), "FOOD")]}, "B": {"s": [(("pizza", 4, 9), "FOOD")]}},
+                      am.spans(), bootstrap=0)
+    assert ag.f1(kind="lenient") == 1.0
+    ag.min_overlap = 0.9                                                       # "pizza" covers 5 of 9 characters
+    assert ag.f1(kind="lenient") == 0.0
+    same = am.Agreement({"A": {1: "x", 2: "x"}, "B": {1: "x", 2: "x"}}, bootstrap=0)
+    assert math.isnan(same.cohen())
+    same.degenerate = "one"
+    assert same.cohen() == 1.0
+    ag = am.Agreement(LABELS, bootstrap=200)
+    wide = ag.pair("ana", "ion").score_ci
+    ag.confidence = 0.5
+    narrow = ag.pair("ana", "ion").score_ci
+    assert wide[0] <= narrow[0] <= narrow[1] <= wide[1] and narrow != wide
+
+
 # ------------------------------------------------------------------------------------- means over pairs
 SPANS = {"ana": {"s1": [("pizza", "food")], "s2": [("service", "staff"), ("wine", "drink")], "s3": [],
                  "s4": [("pasta", "food")], "s5": [("view", "place")]},

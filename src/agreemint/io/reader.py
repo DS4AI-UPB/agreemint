@@ -123,7 +123,8 @@ def read(source, scheme=None, *, item=None, annotator=None, units=None, fields=N
         ``"doccano"``, ``"prodigy"``, ``"inception"``, ``"semeval2014"`` (also MAMS), ``"semeval2016"``,
         ``"aste_v2"``, ``"asqp"``, ``"acos"``, ``"dimabsa"``, ``"compact"`` or ``"acat"``.
     missing : {"empty", "skip"}
-        Whether an empty annotation means "finished, nothing to mark" (default) or "not done".
+        Whether an empty annotation means "finished, nothing to mark" (default) or "not done". Blank cells, and
+        cells holding only ``nan`` or ``NaN`` (as NumPy and pandas write a missing value), are empty.
     duplicates : {"merge", "first", "last", "error"}
         What to do when an annotator annotates an item a second time, differently (a task submitted twice,
         a re-annotation): merge the units of both, with a warning (default); keep the first or the last

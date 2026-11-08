@@ -48,6 +48,18 @@ def test_wide_labels_with_missing_cell():
     assert ag.pair("ana", "eva").n_items == 3
 
 
+def test_nan_cells_are_empty_like_blank_ones(tmp_path):
+    path = tmp_path / "ratings.csv"
+    path.write_text("id,ana,ion\n1,3,3\n2,4,4\n3,5,5\n4,2,2\n5,nan,nan\n6,NaN,4\n7, nan ,2\n")
+    scheme = am.labels(level="interval")
+    data = am.read(path, scheme, item="id", annotator_columns=["ana", "ion"])
+    assert list(data["ana"]) == ["1", "2", "3", "4"] and "5" not in data["ion"]   # as pandas reads them
+    m = am.Agreement(data, scheme, bootstrap=0).pair("ana", "ion")
+    assert m.n_items == 4 and m.cohen_kappa == 1.0 and m.krippendorff_alpha == 1.0
+    names = [{"annotator": "a", "id": 1, "entity": "Nan", "type": "PER"}]          # a name, not a missing value
+    assert am.read(names, am.spans())["a"][1] == [{"entity": "Nan", "type": "PER"}]
+
+
 def test_wide_numeric_ratings_tsv():
     sk = pytest.importorskip("sklearn.metrics")
     scheme = am.labels(order=[1, 2, 3, 4, 5])
@@ -165,6 +177,49 @@ def test_label_studio_relation_direction_and_label():
     assert m.label_agreement_ignoring_direction == 1.0
 
 
+def test_label_studio_bidirectional_relations_match_however_they_were_drawn():
+    pizza = {"id": "a", "type": "labels", "value": {"start": 4, "end": 9, "text": "pizza", "labels": ["FOOD"]}}
+    wine = {"id": "b", "type": "labels", "value": {"start": 18, "end": 22, "text": "wine", "labels": ["DRINK"]}}
+
+    def annotation(who, source, target):
+        relation = {"type": "relation", "from_id": source, "to_id": target, "direction": "bi", "labels": ["pairs"]}
+        return {"completed_by": who, "result": [pizza, wine, relation]}
+    task = {"id": 1, "data": {"text": "The pizza and the wine."},
+            "annotations": [annotation("ana", "a", "b"), annotation("ion", "b", "a")]}
+    data = am.read([task], am.relations(), preset="label_studio")
+    assert data["ion"][1][0]["head"]["text"] == "pizza"                # both ways: the regions in text order
+    m = am.Agreement(data, am.relations(), bootstrap=0).pair("ana", "ion")
+    assert m.exact_f1 == m.label_agreement_matched == 1.0
+
+
+def test_label_studio_per_region_choices_are_not_regions():
+    maria = {"id": "r1", "type": "labels", "value": {"start": 0, "end": 5, "text": "Maria", "labels": ["PER"]}}
+    acme = {"id": "r2", "type": "labels", "value": {"start": 15, "end": 19, "text": "Acme", "labels": ["ORG"]}}
+    sure = {"id": "r1", "type": "choices", "value": {"start": 0, "end": 5, "text": "Maria", "choices": ["sure"]}}
+    works = {"type": "relation", "from_id": "r1", "to_id": "r2", "direction": "right", "labels": ["works_for"]}
+    whole = {"type": "choices", "value": {"choices": ["pos"]}}
+    for result in ([maria, acme, sure, works, whole], [sure, whole, maria, acme, works]):   # after or before its region
+        task = {"id": 1, "data": {"text": "Maria works at Acme."},
+                "annotations": [{"completed_by": 1, "result": result}]}
+        spans = am.read([task], am.spans(), preset="label_studio")["1"][1]
+        assert [(u["entity"]["text"], u["type"]) for u in spans] == [("Maria", "PER"), ("Acme", "ORG")]
+        relation, = am.read([task], am.relations(), preset="label_studio")["1"][1]
+        assert (relation["head_type"], relation["relation"], relation["tail_type"]) == ("PER", "works_for", "ORG")
+        assert am.read([task], am.labels(), preset="label_studio") == {"1": {1: "pos"}}   # the choice about the text
+
+
+def test_label_studio_multilabel_reads_every_choice_about_the_text():
+    sport, politics = ({"type": "choices", "value": {"choices": [c]}} for c in ("sport", "politics"))
+    note = {"type": "textarea", "value": {"text": ["unsure"]}}
+    on_region = {"id": "r1", "type": "choices", "value": {"start": 0, "end": 4, "text": "Rain", "choices": ["weather"]}}
+    task = {"id": 1, "data": {"text": "Rain stops the match."}, "annotations": [
+        {"completed_by": 1, "result": [note, sport]},                    # a comment before the choices
+        {"completed_by": 2, "result": [sport, politics, on_region]},     # two choice controls, one choice on a region
+        {"completed_by": 3, "result": []}]}                              # submitted with nothing chosen
+    data = am.read([task], am.multilabel(["sport", "politics", "weather"]), preset="label_studio")
+    assert data == {"1": {1: ["sport"]}, "2": {1: ["sport", "politics"]}, "3": {1: []}}
+
+
 def test_doccano_offsets_get_text():
     data = am.read({"ana": FMT / "doccano_ana.jsonl", "ion": FMT / "doccano_ion.jsonl"}, am.spans(), preset="doccano")
     assert data["ana"][1][0]["entity"] == {"text": "Maria Pop", "start": 0, "end": 9}
@@ -196,6 +251,17 @@ def test_prodigy_drops_rejected():
     assert "John visited Rome." not in data["ner-ion"]                 # rejected: not annotated
     m = am.Agreement(data, am.spans(), bootstrap=0).pair("ner-ana", "ner-ion")
     assert m.n_items == 1 and m.detection_f1 == pytest.approx(2 / 3)
+
+
+def test_prodigy_files_one_per_annotator_keep_their_names(tmp_path):
+    record = {"text": "Maria Pop works at Contoso.", "answer": "accept",
+              "spans": [{"start": 0, "end": 9, "label": "PER"}]}
+    files = {name: tmp_path / f"{name}.jsonl" for name in ("ana", "ion")}
+    for path in files.values():
+        path.write_text(json.dumps({**record, "_annotator_id": "ner-default"}) + "\n")   # the same session id
+    assert set(am.read(files, am.spans(), preset="prodigy")) == {"ana", "ion"}
+    files["ion"].write_text(json.dumps(record) + "\n")                                 # no session id at all
+    assert set(am.read(files, am.spans(), preset="prodigy")) == {"ana", "ion"}
 
 
 def test_semeval2016_xml():
@@ -532,6 +598,17 @@ def test_guess_and_ask_layout():
     assert asked["fields"] == {"aspect": ("term", "from", "to"), "polarity": "note"}
     nested = [{"ID": "r1", "Text": "x", "Quadruplet": [{"Aspect": "a", "Category": "c", "Opinion": "o", "VA": "1#1"}]}]
     assert io.guess_layout(nested, am.dimasqp())["units"] == "Quadruplet"
+
+
+@pytest.mark.parametrize("offset", ["offset", "to"])                          # a start alone, or an end alone
+def test_guessed_spans_need_both_offsets(offset):
+    rows = [{"sid": 1, "coder": coder, "term": "pizza", offset: 4, "sentiment": sentiment}
+            for coder, sentiment in (("ana", "pos"), ("ion", "neg"))]
+    layout = io.guess_layout(rows, am.atsa())
+    assert layout["fields"] == {"aspect": "term", "polarity": "sentiment"}       # the spans are read by their text
+    assert f"keys not used: {offset}" in repr(layout)
+    m = am.Agreement(am.read(rows, am.atsa(), layout=layout), am.atsa(), bootstrap=0).pair("ana", "ion")
+    assert m.detection_f1 == 1.0 and m.label_agreement_matched == 0.0
 
 
 def test_asked_layout_keeps_the_item_text():

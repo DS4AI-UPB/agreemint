@@ -12,7 +12,7 @@ from collections.abc import Iterable, Sequence
 import numpy as np
 
 from . import errors
-from .utils import NAN, check_choice, sort_key, sorted_values
+from .utils import NAN, check_choice, is_missing, sort_key, sorted_values
 
 __all__ = [
     "observed_agreement",
@@ -360,8 +360,8 @@ def krippendorff_alpha(units: Iterable[Iterable], *, level: str = "nominal", ord
     Parameters
     ----------
     units : iterable of iterables
-        The values each unit received; ``None`` marks a missing value. Units with fewer than two
-        values are not pairable and are skipped.
+        The values each unit received; ``None`` or NaN (as in NumPy arrays and pandas data frames) marks a
+        missing value. Units with fewer than two values are not pairable and are skipped.
     level : {"nominal", "ordinal", "interval", "ratio"}
         Level of measurement, which sets the distance between values.
     order : sequence, optional
@@ -381,7 +381,7 @@ def krippendorff_alpha(units: Iterable[Iterable], *, level: str = "nominal", ord
     """
     validate_degenerate(degenerate)
     check_choice("level", level, LEVELS)
-    groups = [[v for v in u if v is not None] for u in units]
+    groups = [[v for v in u if not is_missing(v)] for u in units]
     groups = [g for g in groups if len(g) >= 2]
     if not groups:
         return NAN

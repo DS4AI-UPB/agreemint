@@ -129,6 +129,31 @@ def test_numeric_categories_are_read_like_the_labels(tmp_path, capsys):
     assert ac1 == pytest.approx(am.Agreement(data, scheme, bootstrap=0).pair("a", "b").gwet_ac1)
 
 
+def test_an_order_of_numbers_is_read_as_numbers(tmp_path, capsys):
+    path = tmp_path / "halves.csv"
+    path.write_text("id,a,b\n1,0.5,0.5\n2,1,1.5\n3,1.5,1.5\n4,2,2\n5,1,0.5\n6,2,1.5\n")
+    assert main(["report", str(path), "--annotator-columns", "a,b", "--order", "0.5,1,1.5,2", "--as", "json",
+                 "--bootstrap", "0"]) == 0
+    out = capsys.readouterr()
+    assert "not on the ordered scale" not in out.err
+    scheme = am.labels(order=[0.5, 1, 1.5, 2])
+    expected = am.Agreement(am.read(str(path), scheme, item="id", annotator_columns=["a", "b"]), scheme, bootstrap=0)
+    assert json.loads(out.out)["pairs"]["a vs b"]["score"] == pytest.approx(expected.score())
+    path.write_text("id,a,b\n1,1,1\n2,2,unsure\n3,unsure,unsure\n4,1,2\n")      # not all numbers: all text
+    assert main(["report", str(path), "--annotator-columns", "a,b", "--order", "1,2,unsure", "--bootstrap", "0"]) == 0
+    assert "not on the ordered scale" not in capsys.readouterr().err
+
+
+def test_output_is_utf8_whatever_the_code_page(tmp_path, monkeypatch):
+    path = tmp_path / "names.csv"
+    path.write_text("id,Truică,Ștefan\n1,poz,poz\n2,neg,poz\n3,neu,neu\n", encoding="utf-8")
+    redirected = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")               # output redirected on Windows
+    monkeypatch.setattr("sys.stdout", redirected)
+    assert main(["report", str(path), "--annotator-columns", "Truică,Ștefan", "--bootstrap", "0"]) == 0
+    redirected.flush()
+    assert "Truică vs Ștefan: score" in redirected.buffer.getvalue().decode("utf-8")
+
+
 def test_python_dash_m():
     done = subprocess.run([sys.executable, "-m", "agreemint", "--version"], capture_output=True, text=True)
     assert done.returncode == 0 and done.stdout.strip() == f"agreemint {am.__version__}"

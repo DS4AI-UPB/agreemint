@@ -76,34 +76,81 @@ def _flat_relation(head: tuple, relation, tail: tuple) -> list:
     return [*head, relation, *tail]
 
 
+def _results(block) -> list | None:
+    """The results of one Label Studio annotation; None when it has no list of results (an item not done)."""
+    results = block.get("result") if isinstance(block, Mapping) else None
+    return [r for r in results if isinstance(r, Mapping)] if isinstance(results, list) else None
+
+
+def _value(result: Mapping) -> Mapping:
+    value = result.get("value")
+    return value if isinstance(value, Mapping) else {}
+
+
+def _is_region(result: Mapping) -> bool:
+    """Whether a Label Studio result is about a region of the text (it has offsets) rather than the whole text."""
+    return _value(result).get("start") is not None and _value(result).get("end") is not None
+
+
+def _label_studio_regions(block) -> list | None:
+    """
+    The labeled regions of one Label Studio annotation. A per-region classification (choices or text about one
+    region) repeats the region's id and offsets without its labels, so it is not a region of its own.
+    """
+    results = _results(block)
+    return None if results is None else [r for r in results if _is_region(r) and _value(r).get("labels")]
+
+
+def _label_studio_choices(block) -> list | None:
+    """The choice results of one Label Studio annotation about the whole text (not the choices about a region)."""
+    results = _results(block)
+    return None if results is None else [r for r in results if not _is_region(r) and _value(r).get("choices")]
+
+
+def _label_studio_choice_values(block) -> list | None:
+    """Every choice about the whole text in one Label Studio annotation, whatever the result that holds it."""
+    results = _label_studio_choices(block)
+    return None if results is None else [choice for r in results for choice in _value(r)["choices"]]
+
+
 def _label_studio_relations(block) -> list | None:
     """The relations of one Label Studio annotation, between its labeled regions, as flat lists."""
-    if not isinstance(block, Mapping):
+    results = _results(block)
+    if results is None:
         return None
-    results = [r for r in block.get("result") or [] if isinstance(r, Mapping)]
     regions = {}
     for r in results:
-        value = r.get("value") if isinstance(r.get("value"), Mapping) else {}
-        if r.get("id") is not None and value.get("start") is not None and value.get("end") is not None:
-            labels = value.get("labels") or [None]
-            regions[r["id"]] = (value.get("text"), value["start"], value["end"], labels[0])
+        value = _value(r)
+        # A per-region classification shares the id of its region: the result with the labels names the region.
+        if r.get("id") is not None and _is_region(r) and (value.get("labels") or r["id"] not in regions):
+            regions[r["id"]] = (value.get("text"), value["start"], value["end"], (value.get("labels") or [None])[0])
     out = []
     for r in results:
         head, tail = regions.get(r.get("from_id")), regions.get(r.get("to_id"))
         if r.get("type") != "relation" or head is None or tail is None:
             continue
-        if r.get("direction") == "left":                   # drawn from the second region to the first
+        # "left" is drawn from the second region to the first; "bi" goes both ways, so the order in which it was
+        # drawn says nothing and the regions are put in the order of the text.
+        if r.get("direction") == "left" or (r.get("direction") == "bi" and tail[1:3] < head[1:3]):
             head, tail = tail, head
         out += [_flat_relation(head, relation, tail) for relation in (r.get("labels") or [None])]
     return out
+
+
+def _label_studio_units(scheme):
+    """What a scheme reads from one Label Studio annotation: its choices about the whole text, or its regions."""
+    if scheme is None:
+        return "result"
+    if scheme.single:
+        return _label_studio_choices
+    return _label_studio_choice_values if _is_label_list(scheme) else _label_studio_regions
 
 
 def _label_studio(scheme):
     if _is_relation_scheme(scheme):
         return dict(item="id", group="annotations", annotator="completed_by", units=_label_studio_relations,
                     fields=_relation_fields(scheme), text="data.text")
-    units = "result.0.value.choices" if _is_label_list(scheme) else "result"
-    return dict(item="id", group="annotations", annotator="completed_by", units=units,
+    return dict(item="id", group="annotations", annotator="completed_by", units=_label_studio_units(scheme),
                 fields=_label_studio_fields(scheme), text="data.text")
 
 
@@ -160,8 +207,10 @@ def _prodigy_spans(record) -> list:
 
 
 def _prodigy(scheme):
-    return dict(item="text", annotator="_annotator_id", units=_prodigy_spans,
-                fields=_span_fields(scheme, "start", "end", "label"), text="text", where=_accepted)
+    # No annotator path: one file is split by its _annotator_id (found among the usual names), and files given one per
+    # annotator ({name: path}, a list or a glob) are named as given, even when they share an _annotator_id.
+    return dict(item="text", units=_prodigy_spans, fields=_span_fields(scheme, "start", "end", "label"), text="text",
+                where=_accepted)
 
 
 SEMEVAL16_FIELDS = {"aspect": ("@target", "@from", "@to"), "category": "@category", "polarity": "@polarity"}

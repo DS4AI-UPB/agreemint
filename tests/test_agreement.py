@@ -210,6 +210,31 @@ def test_ordinal_labels_without_an_order_must_be_numbers():
         am.Agreement({"A": {1: "1", 2: "n/a"}, "B": {1: "1", 2: "2"}}, am.labels(level="interval"))
 
 
+def test_nan_text_on_a_numeric_scale_is_a_missing_label():
+    data = {"A": {1: "3", 2: "nan", 3: "4", 4: "2"}, "B": {1: "3", 2: "2", 3: "NaN", 4: "2"}}
+    m = am.Agreement(data, am.labels(level="interval"), bootstrap=0).pair("A", "B")
+    assert m.n_items == 2 and m.observed_agreement == 1.0               # not a label that never agrees
+    with pytest.raises(am.errors.SchemeError, match="interval labels must be numbers"):
+        am.Agreement({"A": {1: "3"}, "B": {1: "inf"}}, am.labels(level="interval"))
+
+
+def test_categories_space_an_ordinal_scale_without_an_order():
+    sk = pytest.importorskip("sklearn.metrics")
+    a, b = [1, 2, 2, 4, 5, 5, 4, 1, 2, 4], [2, 2, 4, 4, 5, 4, 5, 1, 1, 2]           # nobody used 3
+    data = {"A": dict(enumerate(a)), "B": dict(enumerate(b))}
+    by_order = am.Agreement(data, am.labels(order=[1, 2, 3, 4, 5]), bootstrap=200).pair("A", "B")
+    scheme = am.labels(level="ordinal", categories=[1, 2, 3, 4, 5])
+    by_categories = am.Agreement(data, scheme, bootstrap=200).pair("A", "B")
+    assert by_categories.score == by_order.score == pytest.approx(
+        sk.cohen_kappa_score(a, b, labels=[1, 2, 3, 4, 5], weights="quadratic"))
+    assert by_categories.score_ci == by_order.score_ci                   # the bootstrap spaces the scale the same way
+    used_only = am.Agreement(data, am.labels(level="ordinal"), bootstrap=0).score()
+    assert used_only == pytest.approx(sk.cohen_kappa_score(a, b, weights="quadratic"))   # 1, 2, 4, 5: one step apart
+    beyond = {"A": {**data["A"], 10: 6}, "B": {**data["B"], 10: 6}}       # a label off the list still counts
+    assert am.Agreement(beyond, scheme, bootstrap=0).score() == pytest.approx(
+        sk.cohen_kappa_score(a + [6], b + [6], labels=[1, 2, 3, 4, 5, 6], weights="quadratic"))
+
+
 def test_ordinal_headline_is_quadratic_weighted_kappa():
     sk = pytest.importorskip("sklearn.metrics")
     order = ["bad", "ok", "good", "great"]
@@ -429,6 +454,22 @@ def test_bootstrap_interval_is_reproducible():
     assert m1.score_ci == m2.score_ci
     lo, hi = m1.score_ci
     assert lo <= m1.score <= hi
+
+
+def test_intervals_do_not_depend_on_the_order_of_the_items():
+    rng = random.Random(3)
+    a = {f"d{k}": rng.choice("xyz") for k in range(40)}                         # "d10" sorts before "d2"
+    b = {i: v if rng.random() < 0.7 else rng.choice("xyz") for i, v in a.items()}
+    ag = am.Agreement({"A": a, "B": b})
+    again = am.Agreement({name: dict(reversed(list(d.items()))) for name, d in (("A", a), ("B", b))})
+    m = ag.pair("A", "B")
+    assert m.score_ci == again.pair("A", "B").score_ci
+    assert ag.per_label("A", "B")["x"].specific_agreement_ci == again.per_label("A", "B")["x"].specific_agreement_ci
+    assert ag.against("A")["B"].score_ci == again.against("A")["B"].score_ci
+    assert ag.mean_interval().score_ci == m.score_ci                             # the interval the methods text gives
+    assert f"(95% CI {m.score_ci[0]:.3f} to {m.score_ci[1]:.3f})" in ag.report().methods()
+    blocks, blocks_again = (x.against("A", block_size=20)["B"].blocks for x in (ag, again))
+    assert [x.score for x in blocks] == [x.score for x in blocks_again][::-1]   # blocks still follow the data
 
 
 def test_report_outputs():

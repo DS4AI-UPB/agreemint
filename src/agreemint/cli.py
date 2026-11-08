@@ -16,6 +16,7 @@ Examples
 from __future__ import annotations
 
 import argparse
+import codecs
 import json
 import math
 import os
@@ -60,6 +61,16 @@ def _names(text: str | None) -> list | None:
     return None if text is None else [_key(name) for name in _texts(text)]
 
 
+def _scale(text: str) -> tuple:
+    """The values of --order: numbers when all of them are (``0.5,1,1.5``), as the labels are then read; else text."""
+    values = _texts(text)
+    try:
+        numbers = [float(v) for v in values]
+    except ValueError:
+        return tuple(values)
+    return tuple(int(x) if x.is_integer() else x for x in numbers)
+
+
 def _field(text: str) -> tuple:
     name, _, path = text.partition("=")
     parts = path.split(",")
@@ -88,7 +99,7 @@ def _scheme(args):
     else:
         scheme = SCHEMES[args.scheme](categories) if categories else SCHEMES[args.scheme]()
     if args.order:
-        scheme = scheme.with_(level="ordinal", order=tuple(_names(args.order)))
+        scheme = scheme.with_(level="ordinal", order=_scale(args.order))
     return scheme
 
 
@@ -298,8 +309,17 @@ def _show_warning(message, category, filename, lineno, file=None, line=None) -> 
     print(f"agreemint: warning: {message}", file=sys.stderr)
 
 
+def _utf8_output() -> None:
+    # Output redirected to a file or a pipe on Windows uses the ANSI code page, which cannot write every name or label
+    # (ă, ș, CJK, emoji): write UTF-8 instead, as the files that --out writes are.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure") and codecs.lookup(stream.encoding or "ascii").name != "utf-8":
+            stream.reconfigure(encoding="utf-8", errors=stream.errors)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the command line with ``argv`` (by default the arguments of the process) and return the exit code."""
+    _utf8_output()
     args = _parser().parse_args(argv)
     with warnings.catch_warnings():
         warnings.showwarning = _show_warning

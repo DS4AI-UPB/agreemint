@@ -195,9 +195,9 @@ def set_colors(colors=None, ramp=None) -> None:
     Parameters
     ----------
     colors : list of colors, optional
-        Series colors (categorical).
+        Series colors (categorical); left out, the current ones are kept.
     ramp : color or list of colors, optional
-        Heatmap ramp, from low to high values.
+        Heatmap ramp, from low to high values; left out, the current one is kept.
 
     See Also
     --------
@@ -207,7 +207,8 @@ def set_colors(colors=None, ramp=None) -> None:
         palette(colors)
     if ramp is not None:
         _ramp_stops(ramp)
-    _state["colors"], _state["ramp"] = colors, ramp
+    # Both are checked before either is set, so that a bad ramp leaves the colors as they were.
+    _state.update({key: value for key, value in (("colors", colors), ("ramp", ramp)) if value is not None})
 
 
 def reset_colors() -> None:

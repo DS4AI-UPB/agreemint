@@ -58,6 +58,19 @@ def test_label_outside_the_scale_is_left_out_of_ordered_measures():
     assert not math.isnan(m.label_weighted_kappa_linear_matched)   # "neutral|positive" on z is skipped
 
 
+def test_numeric_scale_without_order_spaces_its_categories_on_matched_units():
+    la, lb = [1, 2, 4, 5, 2], [2, 2, 5, 4, 1]                                     # nobody used 3
+    a = [((f"w{k}", 5 * k, 5 * k + 2), p) for k, p in enumerate(la)]
+    b = [((f"w{k}", 5 * k, 5 * k + 2), p) for k, p in enumerate(lb)]
+    data = {"A": {"s": a}, "B": {"s": b}}
+    spaced = am.Agreement(data, am.atsa(level="ordinal", categories=[1, 2, 3, 4, 5]), bootstrap=0).pair("A", "B")
+    assert spaced.label_weighted_kappa_linear_matched == pytest.approx(
+        am.cohen_kappa(la, lb, labels=[1, 2, 3, 4, 5], weights="linear"))
+    used = am.Agreement(data, am.atsa(level="ordinal"), bootstrap=0).pair("A", "B")
+    assert used.label_weighted_kappa_linear_matched == pytest.approx(am.cohen_kappa(la, lb, weights="linear"))
+    assert used.label_weighted_kappa_linear_matched != pytest.approx(spaced.label_weighted_kappa_linear_matched)
+
+
 def test_numeric_scale_takes_labels_written_as_text():
     s = am.aste(polarities=[1, 2, 3, 4, 5])
     a = [("pizza", "great", "5"), ("staff", "rude", "1")]                  # as read from a CSV file

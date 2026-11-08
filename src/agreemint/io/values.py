@@ -11,6 +11,9 @@ from ..utils import is_nan, to_flag
 __all__ = ["MISSING", "clean", "to_offset", "to_flag", "is_empty_unit"]
 
 MISSING = object()
+#: Text that NumPy, pandas and JavaScript write for a missing number; a cell holding only it is empty, as pandas reads
+#: it. Other spellings ("Nan", a name) are kept as text.
+NAN_TEXT = ("nan", "NaN")
 
 
 def _unwrap_scalar(v):
@@ -21,11 +24,12 @@ def _unwrap_scalar(v):
 
 
 def clean(v):
-    """None for empty or missing cells, stripped strings, plain Python numbers."""
+    """None for empty or missing cells (blank, NaN or the text ``nan``), stripped strings, plain Python numbers."""
     if v is None or is_nan(v):
         return None
     if isinstance(v, str):
-        return v.strip() or None
+        v = v.strip()
+        return None if not v or v in NAN_TEXT else v
     if isinstance(v, np.ndarray):
         return [clean(x) for x in v.tolist()]
     if hasattr(v, "item") and not isinstance(v, (list, dict)):

@@ -63,6 +63,9 @@ def test_scheme_validation():
         am.Scheme(fields=("a", "b", "c"), label="c", identity=("a", "b"), attributes=("b",))
     with pytest.raises(ValueError):
         am.Scheme(fields=("a",), level="ordinal")               # an ordered scale needs a label field
+    with pytest.raises(ValueError, match="interval labels must be numbers"):
+        am.labels(level="interval", order=["low", "mid", "high"])      # distances need numbers, not names
+    assert am.labels(level="ratio", order=["1", "2", "4"]).order == (1, 2, 4)   # read as numbers, like the labels
     with pytest.raises(ValueError):
         am.acsa(categories=[("food", "extra")])
 

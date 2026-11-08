@@ -110,7 +110,8 @@ def _span_offsets(keys: list, field: str, taken: set, alone: bool) -> tuple:
     start = _find(keys, prefixed + (list(START_NAMES) if alone else []), taken)
     prefixed = [f"{field}{sep}{name}" for name in END_NAMES for sep in ("_", "")]
     end = _find(keys, prefixed + (list(END_NAMES) if alone else []), taken | {start})
-    return start, end
+    # A span needs both offsets: with one of them only (an "offset" column, say), spans are read by their text.
+    return (start, end) if start is not None and end is not None else (None, None)
 
 
 def _same_within_items(records: list, key, item_key) -> bool | None:

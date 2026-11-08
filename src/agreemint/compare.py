@@ -221,6 +221,24 @@ def _scaled_items(per_item: list, order) -> list:
     return [[(x, y) for x, y in item if _on_the_scale(x, order) and _on_the_scale(y, order)] for item in per_item]
 
 
+def _used(per_item: list) -> set:
+    """The labels in the label pairs of each item."""
+    return {label for item in per_item for pair in item for label in pair}
+
+
+def _weighted_scale(scheme: Scheme, used) -> list | None:
+    """
+    The categories weighted kappa spaces one step apart, lowest first: the scheme's order or, on a scale of numbers,
+    its categories with any other number used, so that a point of the scale nobody used still keeps its neighbours
+    apart; None for the labels used only.
+    """
+    if scheme.order is not None:
+        return list(scheme.order)
+    if scheme.categories is None:
+        return None
+    return sorted_values(set(scheme.categories) | set(used))
+
+
 def _kappa_metrics(t: _PairTally, degenerate: str, kappa: float) -> dict:
     scheme, ka, kb = t.scheme, t.kappa_a, t.kappa_b
     # Weighted kappa and ordinal alpha need every label on the scale; an item with a label off it is left out.
@@ -237,9 +255,10 @@ def _kappa_metrics(t: _PairTally, degenerate: str, kappa: float) -> dict:
             order=scheme.order, degenerate=degenerate), oa),
     }
     if ordinal:
+        scale = _weighted_scale(scheme, oa + ob)
         for w in ("linear", "quadratic"):
             res[f"weighted_kappa_{w}"] = _or_nan(
-                lambda w=w: co.cohen_kappa(oa, ob, labels=order, weights=w, degenerate=degenerate), oa)
+                lambda w=w: co.cohen_kappa(oa, ob, labels=scale, weights=w, degenerate=degenerate), oa)
     return res
 
 
@@ -250,9 +269,10 @@ def _ordered_label_metrics(t: _PairTally, degenerate: str) -> dict:
     xa, xb = _on_scale(t.matched_a, t.matched_b, order)
     res = {}
     if scheme.level == "ordinal":
+        scale = _weighted_scale(scheme, xa + xb)
         for w in ("linear", "quadratic"):
             res[f"label_weighted_kappa_{w}_matched"] = _or_nan(
-                lambda w=w: co.cohen_kappa(xa, xb, labels=order, weights=w, degenerate=degenerate), xa)
+                lambda w=w: co.cohen_kappa(xa, xb, labels=scale, weights=w, degenerate=degenerate), xa)
     res["label_alpha_matched"] = _or_nan(lambda: co.krippendorff_alpha(
         list(zip(xa, xb)), level=scheme.level, order=order, degenerate=degenerate), xa)
     return res
@@ -341,9 +361,11 @@ def _statistic(t: _PairTally, key: str, degenerate: str, field: str | None = Non
     if key in ("cohen_kappa", "label_kappa_matched"):
         return kappa_statistic(t.kappa_items if key == "cohen_kappa" else t.matched_items, degenerate)
     if key.startswith("weighted_kappa_"):
-        return kappa_statistic(t.kappa_items, degenerate, labels=order, weights=key.rsplit("_", 1)[1])
+        return kappa_statistic(t.kappa_items, degenerate, labels=_weighted_scale(scheme, _used(t.kappa_items)),
+                               weights=key.rsplit("_", 1)[1])
     if key.startswith("label_weighted_kappa_"):
-        return kappa_statistic(_scaled_items(t.matched_items, order), degenerate, labels=order,
+        items = _scaled_items(t.matched_items, order)
+        return kappa_statistic(items, degenerate, labels=_weighted_scale(scheme, _used(items)),
                                weights=key.split("_")[3])
     if key == "krippendorff_alpha":
         return alpha_statistic(t.kappa_items, scheme.level if scheme.single else "nominal", degenerate, order=order)

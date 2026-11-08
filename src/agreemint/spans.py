@@ -9,7 +9,7 @@ from .utils import first_present, fold_case, is_int, squash_spaces
 
 __all__ = ["Span", "to_span", "NULL_STRINGS"]
 
-#: Strings that stand for an empty value (used for ratings and whole cells).
+#: Strings that stand for an empty rating.
 NULL_STRINGS = {"", "null", "none", "nan"}
 NULL_SPAN_STRINGS = {"", "null"}
 TEXT_KEYS = ("text", "term", "span", "mention", "value", "phrase")
