@@ -1,0 +1,6 @@
+T1	Food 4 9	pizza
+T2	Food 18 23	pasta
+T3	Person 38 42	chef
+T4	Org 52 59	service
+R1	located_in Arg1:T1 Arg2:T4
+R2	made_by Arg1:T3 Arg2:T2

@@ -1,0 +1,10 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<xmi:XMI xmlns:xmi="http://www.omg.org/XMI" xmlns:cas="http:///uima/cas.ecore" xmlns:type="http:///de/tudarmstadt/ukp/dkpro/core/api/segmentation/type.ecore" xmlns:custom="http:///webanno/custom.ecore" xmi:version="2.0">
+  <cas:NULL xmi:id="0"/>
+  <type:Sentence xmi:id="2" sofa="1" begin="0" end="20"/>
+  <type:Sentence xmi:id="3" sofa="1" begin="21" end="65"/>
+  <custom:Aspect xmi:id="4" sofa="1" begin="4" end="9" polarity="positive"/>
+  <custom:Aspect xmi:id="5" sofa="1" begin="25" end="32" polarity="neutral"/>
+  <cas:Sofa xmi:id="1" sofaNum="1" sofaID="_InitialView" sofaString="The pizza was great. The service was slow and the wine was cheap."/>
+  <cas:View sofa="1" members="2 3 4 5"/>
+</xmi:XMI>

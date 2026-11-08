@@ -1,0 +1,6 @@
+T1	Food 4 9	pizza
+T2	Serve 14 20	served
+T3	Person 24 29	Maria
+E1	Serve:T2 Theme:T1 Agent:T3
+A1	Negation E1
+A2	Certainty T1 High
