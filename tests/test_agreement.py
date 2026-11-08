@@ -810,6 +810,14 @@ def test_methods_paragraph_says_how_spans_without_offsets_match():
     assert "unless both occur exactly once in the item text, where their positions must overlap" in text
 
 
+def test_methods_paragraph_names_the_convention_a_changed_headline_replaces():
+    data = {"A": {1: [("pizza", "great", "positive")]}, "B": {1: [("pizza", "great", "negative")]}}
+    text = am.Agreement(data, am.aste(headline="lenient_f1"), bootstrap=0).report().methods()
+    assert ("The headline measure is lenient F1, declared in place of exact-tuple F1, the convention of the "
+            "task.") in text
+    assert "fixed before" not in text                     # agreemint cannot know when the headline was chosen
+
+
 def test_a_field_holding_a_list_is_an_annotation_error():
     rows = [{"item": 1, "annotator": "a", "label": ["x", "y"]}, {"item": 1, "annotator": "b", "label": ["x"]}]
     with pytest.raises(am.errors.AnnotationError, match="not one value; read a list of units with units="):
