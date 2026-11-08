@@ -484,7 +484,7 @@ sphinx-build -b html docs docs/_build/html
 * **Undefined coefficients.** When a single category is used throughout, kappa and alpha are undefined and
   agreemint returns `nan`. `Agreement(..., degenerate="one")` returns 1.0 when the agreement is perfect instead,
   as many annotation tools do.
-* **Headline.** Each scheme declares one headline, fixed before anyone looks at the numbers, and a short fixed list
+* **Headline.** Each scheme declares one headline, best fixed before anyone looks at the numbers, and a short fixed list
   of diagnostics (`Scheme.headline`, `Scheme.diagnostics`): flexibility in what gets reported inflates false
   positives ([Simmons et al. 2011](https://papers.ssrn.com/abstract=1850704)). Kappa is the headline where it has
   true negatives: one label per item, or a closed set of units (`acsa(categories)`, `acd(categories)`,

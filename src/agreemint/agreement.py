@@ -686,7 +686,8 @@ class Agreement:
         Gwet's AC1; arguments as in `cohen`.
 
         Its chance agreement counts the categories of the scheme's scale (``categories``, or the values of
-        ``order``) when it has one, and otherwise the labels that occur in the data.
+        ``order``) when it has one, with any other label that occurs, such as 'not marked'; otherwise it counts
+        the labels that occur in the data.
         """
         return self._scalar("gwet_ac1", a, b)
 

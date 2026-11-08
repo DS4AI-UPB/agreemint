@@ -81,7 +81,8 @@ def _headline(ag) -> str:
     scheme = ag.scheme
     name = measure_words(scheme.headline)
     if scheme.headline != scheme.default_headline:
-        return f" The headline measure, fixed before the analysis, is {name}."
+        return (f" The headline measure is {name}, declared in place of {measure_words(scheme.default_headline)}, "
+                f"the convention of the task.")
     if scheme.headline == "krippendorff_alpha" and scheme.single:
         distance = "(a - b)^2" if scheme.level == "interval" else "((a - b) / (a + b))^2"
         return (f" The labels lie on a declared {scheme.level} scale, so the headline measure is Krippendorff's alpha "
