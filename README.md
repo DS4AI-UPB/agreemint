@@ -10,6 +10,8 @@ Ana-Maria Luisa Mocanu, Ciprian-Octavian Truică, Elena-Simona Apostol
 [![Python Version](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/DS4AI-UPB/agreemint/blob/main/LICENSE)
 
+**[Paper website](https://ds4ai-upb.github.io/agreemint/)** • **[Usage website](USAGE_PAGE_URL)**
+
 [Installation](#installation) • [Quick start](#quick-start) • [Reading any file](#reading-any-file) •
 [Audit and figures](#audit-and-figures) • [Tables and the command line](#tables-and-the-command-line) •
 [What to use when](#what-to-use-when) • [Schemes](#schemes) • [API](#api) • [Citation](#citation)
