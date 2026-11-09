@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use agreemint, please cite it as below."
-title: "agreemint: inter-annotator agreement for structured annotation"
+title: "agreemint: Inter-Annotator Agreement for Structured Annotation in Python"
 type: software
 version: 0.1.0
 date-released: 2026-11-01
