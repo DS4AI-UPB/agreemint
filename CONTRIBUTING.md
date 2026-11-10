@@ -43,7 +43,7 @@ extra installs scikit-learn, statsmodels and krippendorff, which the coefficient
   how to fix it.
 - Update the README when users will see the change.
 - Every pull request runs the checks in `.github/workflows/ci.yml`, and all of them must pass before it is
-  merged: `ruff check`, the test suite on Linux, Windows and macOS for Python 3.11 to 3.14 and with the oldest
+  merged: `ruff check`, the test suite on Linux and Windows for Python 3.11 to 3.14 and with the oldest
   dependency versions `pyproject.toml` allows, the package build with a NumPy-only install, the quick start
   example, and the Sphinx build with warnings as errors. A new push to the pull request runs them again.
 
