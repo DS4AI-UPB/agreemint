@@ -758,7 +758,7 @@ def read_xmi(path, layer: str | None = None, scheme=None) -> dict:
     name, feature = _xmi_layer(cas, typesystem, layer, path)
     text = cas.sofa_string or ""
     try:
-        sentences = sorted(((s.begin, s.end) for s in cas.select(SENTENCE_TYPE)))
+        sentences = sorted((s.begin, s.end) for s in cas.select(SENTENCE_TYPE))
     except Exception:                                 # a type system without DKPro's Sentence type
         sentences = []
     if not sentences:

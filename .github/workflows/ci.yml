@@ -1,0 +1,177 @@
+name: CI
+
+# Every pull request and every push to main runs the same checks:
+#   lint      ruff, the version written in three places, CITATION.cff
+#   test      the test suite (including the doctests) on Linux, Windows and macOS for Python 3.11 to 3.14,
+#             and once more on Python 3.11 with the oldest dependency versions that pyproject.toml allows
+#   package   the sdist and wheel build, a NumPy-only install of the wheel, the test suite run from the sdist,
+#             and the quick start example
+#   docs      the Sphinx build with warnings as errors, as Read the Docs builds it
+# "all checks" at the end succeeds only when every job did: it is the one status check to require in the
+# branch protection rule, so that the rule does not need updating when the matrix changes.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to the same pull request cancels the runs still going for the previous push.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: python -m pip install "ruff>=0.17,<0.18" cffconvert   # the same ruff range as the dev extra
+      - name: ruff
+        run: ruff check --output-format github .
+      - name: The version is the same in pyproject.toml, the package and CITATION.cff
+        run: python .github/scripts/check_versions.py
+      - name: CITATION.cff is valid
+        run: cffconvert --validate -i CITATION.cff
+
+  test:
+    name: test (${{ matrix.os }}, ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install
+        run: python -m pip install -e ".[dev]"
+      - name: Test
+        if: ${{ !(matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13') }}
+        run: python -m pytest -q
+      - name: Test with coverage
+        if: ${{ matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13' }}
+        run: |
+          python -m pytest -q --cov=agreemint --cov-report=term-missing:skip-covered --cov-report=xml | tee pytest.log
+          {
+            echo "## Coverage (${{ matrix.os }}, Python ${{ matrix.python-version }})"
+            echo '```'
+            sed -n '/^Name[[:space:]]/,/^TOTAL[[:space:]]/p' pytest.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the coverage report
+        if: ${{ matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.xml
+
+  oldest-dependencies:
+    name: test (ubuntu-latest, 3.11, oldest dependencies)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install the oldest versions that pyproject.toml allows
+        run: |
+          python .github/scripts/oldest_requirements.py | tee oldest.txt
+          python -m pip install -e ".[dev]" -r oldest.txt
+          python -m pip list
+      - name: Test
+        run: python -m pytest -q
+
+  package:
+    name: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Build the sdist and the wheel
+        run: |
+          python -m pip install build twine
+          python -m build
+          python -m twine check --strict dist/*
+          echo "## Wheel contents" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          python -m zipfile -l dist/*.whl >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - name: Install the wheel with NumPy only
+        # The core must not need anything but NumPy (CONTRIBUTING.md): the import, the command line and the
+        # installed package list are checked in a fresh environment, from outside the source tree.
+        run: |
+          python -m venv "$RUNNER_TEMP/core"
+          "$RUNNER_TEMP/core/bin/python" -m pip install dist/*.whl
+          cd "$RUNNER_TEMP"
+          core/bin/python -c "import agreemint; print('agreemint', agreemint.__version__)"
+          core/bin/agreemint --version
+          core/bin/agreemint --help > /dev/null
+          core/bin/python - <<'PY'
+          import importlib.metadata
+          installed = sorted(d.metadata["Name"].lower() for d in importlib.metadata.distributions())
+          print("installed:", ", ".join(installed))
+          extra = [name for name in installed if name not in {"agreemint", "numpy", "pip"}]
+          assert not extra, f"the core install pulled in {extra}"
+          PY
+      - name: Run the test suite from the sdist
+        # Checks that MANIFEST.in ships every test and data file, as a distributor would run them.
+        run: |
+          mkdir "$RUNNER_TEMP/sdist"
+          tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP/sdist" --strip-components=1
+          python -m venv "$RUNNER_TEMP/sdist-env"
+          "$RUNNER_TEMP/sdist-env/bin/python" -m pip install -e "$RUNNER_TEMP/sdist[dev]"
+          cd "$RUNNER_TEMP/sdist"
+          "$RUNNER_TEMP/sdist-env/bin/python" -m pytest -q
+      - name: Run the quick start example
+        run: |
+          mkdir "$RUNNER_TEMP/quickstart"
+          "$RUNNER_TEMP/sdist-env/bin/python" examples/quickstart.py "$RUNNER_TEMP/quickstart"
+          ls -R "$RUNNER_TEMP/quickstart"
+
+  docs:
+    name: docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"   # as .readthedocs.yaml
+      - name: Install
+        run: python -m pip install -e ".[docs]"
+      - name: Build with warnings as errors
+        run: python -m sphinx -W --keep-going -b html docs docs/_build/html
+
+  all-checks:
+    name: all checks
+    if: always()
+    needs: [lint, test, oldest-dependencies, package, docs]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job succeeded
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS"
+          if echo "$RESULTS" | grep -Eq '"result":[[:space:]]*"(failure|cancelled|skipped)"'; then
+            echo "::error::at least one job did not succeed"
+            exit 1
+          fi
+          echo "all jobs succeeded"

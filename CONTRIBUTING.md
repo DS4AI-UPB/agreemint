@@ -25,6 +25,7 @@ git clone https://github.com/DS4AI-UPB/agreemint
 cd agreemint
 python -m pip install -e ".[dev]"
 python -m pytest
+ruff check .
 ```
 
 agreemint needs Python 3.11 or later. The test suite also runs the examples in the docstrings, and the `dev`
@@ -41,8 +42,18 @@ extra installs scikit-learn, statsmodels and krippendorff, which the coefficient
   example where it helps, and error messages defined in `src/agreemint/errors.py` that say what went wrong and
   how to fix it.
 - Update the README when users will see the change.
-- The tests run on GitHub Actions on Linux and Windows for Python 3.11 to 3.14, and must pass before a pull
-  request is merged.
+- Every pull request runs the checks in `.github/workflows/ci.yml`, and all of them must pass before it is
+  merged: `ruff check`, the test suite on Linux, Windows and macOS for Python 3.11 to 3.14 and with the oldest
+  dependency versions `pyproject.toml` allows, the package build with a NumPy-only install, the quick start
+  example, and the Sphinx build with warnings as errors. A new push to the pull request runs them again.
+
+## For maintainers
+
+- The branch protection for `main` is in `.github/main-branch-ruleset.json`: import it once from the repository's
+  Settings → Rules → Rulesets → New ruleset → Import a ruleset. It requires a pull request with one approval and
+  the `all checks` job of the CI workflow, and lets administrators bypass it.
+- A release: bump the version in `pyproject.toml`, `src/agreemint/version.py` and `CITATION.cff` (the CI checks
+  that they agree), then publish a GitHub release; `.github/workflows/publish.yml` uploads the package to PyPI.
 
 ## Code of conduct
 

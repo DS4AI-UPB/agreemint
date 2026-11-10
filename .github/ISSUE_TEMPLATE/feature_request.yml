@@ -1,0 +1,21 @@
+name: Feature request
+description: A new coefficient, scheme preset, file format or option.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What you need to do, and why agreemint cannot do it now
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: How it could work
+      description: For a coefficient, the paper or implementation it should match; for a reader, the tool that writes the format and a sample file.
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to implement this myself once the design is agreed.

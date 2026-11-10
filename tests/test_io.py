@@ -148,13 +148,15 @@ def test_cells_holding_json_or_compact_strings():
     data = am.read(rows, am.aste(), annotator="who", units="ann")
     assert data["a"][1] == [["pizza", "great", "positive"]]
     rows = [{"who": "a", "id": 1, "ann": "pizza[4,9]:positive"}]
-    assert am.read(rows, am.atsa(), annotator="who", units="ann", parse="atsa")["a"][1] == [(("pizza", 4, 9), "positive")]
+    read = am.read(rows, am.atsa(), annotator="who", units="ann", parse="atsa")
+    assert read["a"][1] == [(("pizza", 4, 9), "positive")]
     with pytest.raises(ValueError, match="parse="):
         am.read([{"who": "a", "id": 1, "ann": "pizza great"}], am.aste(), annotator="who", units="ann")
 
 
 def test_one_file_per_annotator_dict_list_glob():
-    by_dict = am.read({"ana": FMT / "doccano_ana.jsonl", "ion": FMT / "doccano_ion.jsonl"}, am.spans(), preset="doccano")
+    files = {"ana": FMT / "doccano_ana.jsonl", "ion": FMT / "doccano_ion.jsonl"}
+    by_dict = am.read(files, am.spans(), preset="doccano")
     by_list = am.read([FMT / "doccano_ana.jsonl", FMT / "doccano_ion.jsonl"], am.spans(), preset="doccano")
     by_glob = am.read(str(FMT / "doccano_*.jsonl"), am.spans(), preset="doccano")
     assert set(by_dict) == {"ana", "ion"}
@@ -584,7 +586,8 @@ def test_helpful_errors():
     with pytest.raises(ValueError, match="annotator 'who' not found"):
         am.read(FMT / "triplets_long.csv", am.aste(), item="sentence_id", annotator="who", fields=TRIPLET_FIELDS)
     with pytest.raises(ValueError, match="not in the scheme"):
-        am.read(FMT / "triplets_long.csv", am.aste(), item="sentence_id", annotator="coder", fields={"target": "aspect"})
+        am.read(FMT / "triplets_long.csv", am.aste(), item="sentence_id", annotator="coder",
+                fields={"target": "aspect"})
     with pytest.raises(ValueError, match="who annotated"):
         am.read([{"id": 1, "label": "x"}], am.labels())
     with pytest.raises(ValueError, match="columns"):

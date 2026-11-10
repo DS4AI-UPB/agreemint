@@ -44,6 +44,7 @@ all = ["matplotlib>=3.6", "pandas>=1.5", "openpyxl>=3.0", "pyarrow>=10", "defuse
 dev = [
     "pytest>=7",
     "pytest-cov",
+    "ruff>=0.17,<0.18",
     "matplotlib>=3.6",
     "pandas>=1.5",
     "scikit-learn>=1.2",
@@ -70,3 +71,28 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests", "src/agreemint"]
 addopts = "--doctest-modules"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = ["site", "docs/_build"]
+
+[tool.ruff.lint]
+# The rule set is listed in full so that a new ruff release cannot change what the CI checks.
+select = [
+    "E4", "E7", "E9", "W", # pycodestyle errors and warnings
+    "E501",                 # lines of at most 120 characters (CONTRIBUTING.md)
+    "F",                    # pyflakes: undefined names, unused imports and variables
+    "B",                    # bugbear: likely bugs
+    "UP",                   # pyupgrade: syntax available from Python 3.11
+]
+ignore = [
+    "B007",  # unused loop variables are often tuple unpacking of a wider record
+    "B023",  # closures over loop variables are only ever called inside the same iteration here
+    "B905",  # zip() without strict=: the lengths are checked by the callers
+    "E731",  # short lambdas assigned to a name are used in the tests
+    "UP031", # "%02x" formatting is clearer for the hex colours
+]
+
+[tool.ruff.lint.per-file-ignores]
+"src/agreemint/audit/theme.py" = ["E501"] # one CSS rule per line

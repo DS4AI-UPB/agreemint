@@ -72,7 +72,8 @@ def test_trends_are_reported_only_beyond_chance():
                  for i, v in ref.items()}
         ag = am.Agreement({"ref": ref, "eva": other}, bootstrap=300)
         return " ".join(t for _, t in findings(ag, against=ag.against("ref", block_size=20)))
-    reported = sum(("over time" in text) or ("drifts away" in text) for text in map(lambda s: round_of(s, 0), range(20)))
+    texts = [round_of(s, 0) for s in range(20)]
+    reported = sum(("over time" in text) or ("drifts away" in text) for text in texts)
     assert reported <= 3
     # ...while a real drift is
     assert "eva drifts away from the reference" in round_of(3, 0.8)

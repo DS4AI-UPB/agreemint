@@ -129,8 +129,9 @@ def test_units_merge_labels_and_case():
 def test_relation_direction():
     s = am.relations()
     norm = lambda ann: [s.normalize(r) for r in s.rows(ann)]
-    fwd = s.units(norm([("coffee", "drink", "content-container", "cup", "container")]), {"head": "text", "tail": "text"})
-    rev = s.units(norm([("cup", "container", "content-container", "coffee", "drink")]), {"head": "text", "tail": "text"})
+    text = {"head": "text", "tail": "text"}
+    fwd = s.units(norm([("coffee", "drink", "content-container", "cup", "container")]), text)
+    rev = s.units(norm([("cup", "container", "content-container", "coffee", "drink")]), text)
     (k1, u1), = fwd.units.items()
     (k2, u2), = rev.units.items()
     assert k1 == k2 == ("coffee", "cup")                    # unordered pair
@@ -140,7 +141,8 @@ def test_relation_direction():
                                              {"head": "text", "tail": "text"})
     assert next(iter(und.units.values())).cls == "content-container"
     oth = am.relations(undirected_labels=["other"])
-    u = oth.units([oth.normalize(r) for r in oth.rows([("b", None, "other", "a", None)])], {"head": "text", "tail": "text"})
+    rows = [oth.normalize(r) for r in oth.rows([("b", None, "other", "a", None)])]
+    u = oth.units(rows, {"head": "text", "tail": "text"})
     assert next(iter(u.units.values())).cls == "other"
 
 
