@@ -474,7 +474,7 @@ class Agreement:
         """
         The read summary: annotators, items, units per item, the layout and field mapping of the files (when the
         data come from `agreemint.read`) and how units are compared, the parts of the signature that say it
-        (matching rule, offsets and anchoring, normaliser). The command line prints it after reading.
+        (matching rule, offsets and anchoring, normalizer). The command line prints it after reading.
 
         Returns
         -------

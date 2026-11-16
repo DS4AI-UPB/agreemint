@@ -6,7 +6,7 @@ spans ("the pizza"); "eva" starts well but drifts on sentiment labels as she goe
     python examples/quickstart.py [outdir]   # prints the report; writes audit.html, figures/*.pdf, pilot.csv
 
 The second half shows the options of version 0.1.0: a headline fixed in advance (headline=), F1 for
-combinations of fields (combinations=), span normalisers, reading a column under another name (fields=,
+combinations of fields (combinations=), span normalizers, reading a column under another name (fields=,
 --field on the command line), a declared interval scale and relation agreement given the arguments.
 """
 import random
@@ -121,9 +121,9 @@ def new_options(data, out):
     print(f"F1 of combinations of fields:    { {k: round(v, 3) for k, v in pairs.combination_f1().items()} }")
     by_text = am.aste(span_key="text")
     articles = by_text.with_(normalizers=("whitespace", "case", "articles"))     # "the pizza" is "pizza"
-    plain, normalised = (am.Agreement(data, s, bootstrap=0).f1("lead", "ion", kind="exact")
+    plain, normalized = (am.Agreement(data, s, bootstrap=0).f1("lead", "ion", kind="exact")
                          for s in (by_text, articles))
-    print(f"lead vs ion, spans by text:      exact F1 {plain:.3f}, {normalised:.3f} without leading articles")
+    print(f"lead vs ion, spans by text:      exact F1 {plain:.3f}, {normalized:.3f} without leading articles")
     path = am.io.write(data, Path(out) / "pilot.csv", am.aste())
     path.write_text(path.read_text().replace(",polarity\n", ",stance\n", 1))    # the polarity under another name
     read = am.Agreement.read(str(path), am.aste(), fields={"polarity": "stance"}, bootstrap=0)

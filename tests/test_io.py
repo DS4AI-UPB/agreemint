@@ -133,7 +133,7 @@ def test_read_summary_says_what_was_read_and_how_units_are_compared(tmp_path):
     # "pizza" and "wine" occur once in their text; "crust" not at all, and "the pizza" only with a capital
     assert ag.summary.comparison == {"match": "exact; lenient F1: containment", "offsets": "no",
                                      "norm": "whitespace+case", "anchored": (2, 4)}
-    assert "compared: match exact; lenient F1: containment, offsets no, normaliser whitespace+case, 2 of 4 units " \
+    assert "compared: match exact; lenient F1: containment, offsets no, normalizer whitespace+case, 2 of 4 units " \
            "anchored in the item text" in str(ag.summary)
     assert ag.summary.to_dict()["comparison"]["anchored"] == {"units": 2, "of": 4}
     assert ag.report().to_dict()["read"]["layout"] == "long"

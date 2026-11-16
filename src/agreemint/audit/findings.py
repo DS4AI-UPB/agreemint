@@ -1,7 +1,7 @@
 """
 The findings of the audit page: explicit rules that turn the numbers into sentences.
 
-The thresholds (a gap of 0.1, an annotator 0.15 below the others, pairs with fewer than 30 shared
+The thresholds (a gap of 0.1, an annotator 0.15 below the pairs of the others, pairs with fewer than 30 shared
 items, ...) are conventions, stated as such on the page.
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ BANDS = [(0.2, "slight"), (0.4, "fair"), (0.6, "moderate"), (0.8, "substantial")
 ALPHA_RELIABLE, ALPHA_TENTATIVE = 0.8, 0.667
 # Gap between two measures reported as a detection, labeling or boundary problem; change between the first and
 # last block reported as a trend when no bootstrap interval is available; distance of an annotator's mean below
-# the others.
+# the mean over the pairs of the other annotators.
 GAP, DRIFT, WEAK_ANNOTATOR = 0.1, 0.15, 0.15
 # High observed agreement with low kappa is reported as the kappa paradox (Feinstein and Cicchetti 1990).
 PARADOX_OBSERVED, PARADOX_KAPPA = 0.85, 0.5
@@ -167,9 +167,11 @@ def _weakest_field(c: _Context):
     pairs = field_pairs(c.report)
     worst = min(fields, key=fields.get)
     others = ", ".join(f"{escape(k)} {number(v)} ({pairs.get(k, 0)} pairs)" for k, v in fields.items() if k != worst)
+    # The values are means over the annotator pairs and the counts are summed over them.
+    over = f", the mean over {len(c.report.pairs)} pairs of annotators," if len(c.report.pairs) > 1 else ""
     return [(INFO, f"Of the fields, <b>{escape(worst)}</b> agrees least once the others agree: conditional agreement "
-                   f"{number(fields[worst])} on {pairs.get(worst, 0)} matched pairs (the units that agree on every "
-                   f"other field); {others}.")]
+                   f"{number(fields[worst])}{over} on {pairs.get(worst, 0)} matched pairs in all (the units that agree "
+                   f"on every other field); {others}.")]
 
 
 def _weakest_label(c: _Context):
@@ -200,8 +202,10 @@ def _weak_annotator(c: _Context):
     if len(means) < MIN_ANNOTATORS:
         return []
     low = min(means, key=means.get)
-    rest = nanmean(v for n, v in means.items() if n != low)
-    if rest - means[low] <= WEAK_ANNOTATOR:
+    # The pairs without the annotator: the means of the others include their pairs with it, which would pull the
+    # comparison towards it.
+    rest = nanmean(m["score"] for (a, b), m in c.report.pairs.items() if low not in (a, b))
+    if math.isnan(rest) or rest - means[low] <= WEAK_ANNOTATOR:
         return []
     return [(WARN, f"Annotator <b>{escape(low)}</b> agrees less with the others (mean score {number(means[low])} "
                    f"vs {number(rest)} among the rest). Check their disagreements below before "

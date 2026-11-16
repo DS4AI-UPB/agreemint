@@ -11,16 +11,35 @@ The keys come in a fixed order (`KEYS`), and a key that does not apply to a meas
 
     preset=aste|measure=exact_f1|match=exact|offsets=yes|norm=none|ci=percentile|agreemint=0.1.0
 
-``scope=all`` marks a coefficient over all annotators (Krippendorff's alpha, Fleiss' kappa) rather than over a pair.
+``universe=4`` gives the size of the universe of a closed scheme, and ``scheme=`` a short hash of the scheme's
+options when they are not those of the preset it is named after (another identity, label, attributes or list of
+categories, or a custom scheme), so that two schemes under one name never share a signature. ``units=union`` marks a
+coefficient computed on the union of the units either annotator marked, with 'not marked' as a category, rather than
+on the labels of one item, and ``scope=all`` a coefficient over all annotators (Krippendorff's alpha, Fleiss' kappa)
+rather than over a pair.
 """
 from __future__ import annotations
 
+import hashlib
+from collections.abc import Mapping
+from dataclasses import fields
+from functools import cache
+
+from .schemes import PRESETS
 from .version import __version__
 
 __all__ = ["signature", "KEYS"]
 
 #: The keys of a signature, in the order they appear.
-KEYS = ("preset", "measure", "scope", "match", "offsets", "norm", "orient", "scale", "metric", "ci", "agreemint")
+KEYS = ("preset", "universe", "scheme", "measure", "units", "scope", "match", "offsets", "norm", "orient", "scale",
+        "metric", "ci", "agreemint")
+#: Scheme options that the scheme hash leaves out: those other keys report (the universe, offsets for span_key, norm
+#: for normalizers, scale for level) and those that change no number (the name, headline, aliases, combinations).
+REPORTED = ("universe", "span_key", "normalizers", "level", "name", "headline", "aliases", "combinations")
+#: Measures that structured schemes compute on the union of the units either annotator marked (and on the universe,
+#: when there is one), with 'not marked' as a category.
+UNION = ("cohen_kappa", "scott_pi", "gwet_ac1", "krippendorff_alpha", "observed_agreement", "macro_f1",
+         "fleiss_kappa")
 WEIGHTS = {"weighted_kappa_linear": "linear", "weighted_kappa_quadratic": "quadratic",
            "label_weighted_kappa_linear_matched": "linear", "label_weighted_kappa_quadratic_matched": "quadratic"}
 #: Measures that use the distance of the scale (alpha, mean absolute difference), not equality of categories.
@@ -85,6 +104,36 @@ def _scale(scheme, measure: str) -> tuple:
     return scheme.level, "nominal"
 
 
+def _canonical(value):
+    """The value with sets and mappings in a fixed order, so that its repr is the same in every run."""
+    if isinstance(value, Mapping):
+        return tuple(sorted((repr(k), _canonical(v)) for k, v in value.items()))
+    if isinstance(value, (set, frozenset)):
+        return tuple(sorted(repr(_canonical(v)) for v in value))
+    if isinstance(value, (tuple, list)):
+        return tuple(_canonical(v) for v in value)
+    if callable(value):
+        return f"custom:{value.__module__}.{value.__qualname__}"
+    return value
+
+
+def _options(scheme) -> tuple:
+    return tuple((f.name, _canonical(getattr(scheme, f.name))) for f in fields(scheme) if f.name not in REPORTED)
+
+
+@cache
+def _preset_options(name: str) -> tuple | None:
+    return _options(PRESETS[name]()) if name in PRESETS else None
+
+
+def _scheme_hash(scheme) -> str | None:
+    """Eight hex digits of a hash of the scheme's options, or None when they are those of its preset."""
+    options = _options(scheme)
+    if options == _preset_options(scheme.name):
+        return None
+    return hashlib.sha256(repr(options).encode("utf-8")).hexdigest()[:8]
+
+
 def _interval(ag) -> str:
     method = getattr(ag, "ci_method", "percentile")
     confidence = getattr(ag, "confidence", 0.95)
@@ -118,13 +167,20 @@ def signature(ag, measure: str, *, interval: bool = True, scope: str | None = No
     >>> ag = am.Agreement({"A": {1: a}, "B": {1: a}}, am.aste(), bootstrap=0)
     >>> signature(ag, "exact_f1", interval=False)
     'preset=aste|measure=exact_f1|match=exact|offsets=yes|norm=none|ci=none|agreemint=0.1.0'
+    >>> data = {"A": {1: [("food", "positive")]}, "B": {1: [("food", "positive"), ("price", "negative")]}}
+    >>> ag = am.Agreement(data, am.acsa(["food", "service", "price", "ambience"]), bootstrap=0)
+    >>> signature(ag, "cohen_kappa", interval=False)
+    'preset=acsa|universe=4|measure=cohen_kappa|units=union|match=exact|ci=none|agreemint=0.1.0'
     """
     scheme = ag.scheme
     spans = bool(ag.span_modes)
     scale, metric = _scale(scheme, measure)
     values = {
         "preset": scheme.name,
+        "universe": len(scheme.universe) if scheme.closed else None,
+        "scheme": _scheme_hash(scheme),
         "measure": measure.replace("|", "/"),
+        "units": "union" if not scheme.single and measure.split(".")[0] in UNION else None,
         "scope": scope,
         "match": None if scheme.single else _match(ag, measure),
         "offsets": _offsets(ag, measure) if spans else None,

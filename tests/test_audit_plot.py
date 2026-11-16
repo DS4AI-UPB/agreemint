@@ -63,6 +63,29 @@ def test_findings_flag_weak_annotator_and_drift():
     assert "Below the threshold" in text
 
 
+def test_a_weak_annotator_is_compared_with_the_pairs_of_the_others():
+    ref = {i: "x" if i % 2 else "y" for i in range(60)}
+    good = dict(ref)
+    good2 = {i: v if i % 10 else ("x" if v == "y" else "y") for i, v in ref.items()}
+    noisy = {i: (v if i < 20 else ("x" if v == "y" else "y")) for i, v in ref.items()}
+    ag = am.Agreement({"ref": ref, "good": good, "good2": good2, "noisy": noisy}, bootstrap=0)
+    pairs = ag.report().pairs
+    rest = [m["score"] for (a, b), m in pairs.items() if "noisy" not in (a, b)]
+    text = " ".join(t for _, t in findings(ag))
+    assert len(rest) == 3 and f"vs {sum(rest) / 3:.2f} among the rest" in text
+
+
+def test_the_weakest_field_says_its_value_is_a_mean_and_its_pairs_a_sum():
+    a = [(("pizza", 4, 9), ("great", 14, 19), "positive"), (("fries", 24, 29), ("ok", 34, 36), "neutral")]
+    b = [(("pizza", 4, 9), ("great", 14, 19), "positive"), (("fries", 24, 29), ("ok", 34, 36), "negative")]
+    data = {"A": {i: a for i in range(5)}, "B": {i: b for i in range(5)}, "C": {i: a for i in range(5)}}
+    text = " ".join(t for _, t in findings(am.Agreement(data, am.aste(), bootstrap=0)))
+    assert "<b>polarity</b> agrees least" in text
+    assert "the mean over 3 pairs of annotators, on 30 matched pairs in all" in text
+    two = " ".join(t for _, t in findings(am.Agreement({"A": data["A"], "B": data["B"]}, am.aste(), bootstrap=0)))
+    assert "the mean over" not in two and "on 10 matched pairs in all" in two
+
+
 def test_trends_are_reported_only_beyond_chance():
     # With intervals, an annotator whose error rate does not change is rarely reported as improving or drifting...
     def round_of(seed, drift):

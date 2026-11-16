@@ -27,9 +27,9 @@ __all__ = [
 ]
 
 SPAN_KEYS = ("auto", "offsets", "text")
-#: The built-in normalisers of span text, applied in the order given (see `Scheme`).
+#: The built-in normalizers of span text, applied in the order given (see `Scheme`).
 NORMALIZERS = ("whitespace", "case", "punctuation", "articles")
-#: The leading articles the "articles" normaliser removes, by default.
+#: The leading articles the "articles" normalizer removes, by default.
 ARTICLES = ("a", "an", "the")
 #: Separators between the dimensions of a rating written as text, as in DimABSA's "7.50#6.25".
 RATING_SEPARATORS = re.compile(r"[#;\s]+")
@@ -50,7 +50,7 @@ def _as_number(v):
 
 
 def _without_punctuation(text: str) -> str:
-    # Punctuation characters are removed (as in the answer normalisation of SQuAD), and whitespace collapsed.
+    # Punctuation characters are removed (as in the answer normalization of SQuAD), and whitespace collapsed.
     return squash_spaces("".join(c for c in text if not unicodedata.category(c).startswith("P")))
 
 
@@ -114,12 +114,12 @@ class Scheme:
     headline : the headline measure, one of `headline_choices`; by default the convention of the task (see
         `default_headline`). Fixing it in advance, rather than choosing among the measures after seeing them,
         keeps scores comparable across studies (Post 2018; Taillé et al. 2020).
-    normalizers : how span text is normalised before spans are compared by text, in order: names of built-ins
+    normalizers : how span text is normalized before spans are compared by text, in order: names of built-ins
         (``"whitespace"``, ``"case"``, ``"punctuation"``, ``"articles"``) or functions from text to text. By default
         whitespace is collapsed and case folded (only whitespace with ``case_sensitive``). LLM and human spans often
         differ by articles and punctuation (Han et al. 2023); ``("whitespace", "case", "articles")`` lets "the
         service" match "service". The names go into the signature, a function as ``custom:<module>.<name>``.
-    articles : the words the ``"articles"`` normaliser removes at the start of a span (default a, an, the).
+    articles : the words the ``"articles"`` normalizer removes at the start of a span (default a, an, the).
     combinations : groups of fields, such as ``[("category", "polarity"), ("aspect", "opinion")]``, each reported as
         tuple F1 with that group as the identity (``combination_f1``), as ABSA studies report F1 for term, category,
         term + category and so on (OATS; ROAST; MEMD-ABSA). None by default.
@@ -399,14 +399,14 @@ class Scheme:
 
     @property
     def normalizer_names(self) -> tuple:
-        """The names of the normalisers applied to span text before spans are compared by text, in order."""
+        """The names of the normalizers applied to span text before spans are compared by text, in order."""
         return tuple(step if isinstance(step, str) else
                      f"custom:{getattr(step, '__module__', '?')}.{getattr(step, '__qualname__', repr(step))}"
                      for step in self._normalizer_steps)
 
     def normalize_text(self, text: str) -> str:
         """
-        Span text as spans are compared by text: the normalisers applied in order (by default whitespace collapsed
+        Span text as spans are compared by text: the normalizers applied in order (by default whitespace collapsed
         and, unless ``case_sensitive``, case folded).
 
         Examples

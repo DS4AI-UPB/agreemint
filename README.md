@@ -400,7 +400,7 @@ A tuple can be positional (in the order above), a dict keyed by field name (comm
 is text (`"pizza"`), offsets (`(4, 9)`), both (`("pizza", 4, 9)`) or a dict (`{"term": "pizza", "from": 4, "to":
 9}`); `"NULL"` or an empty string marks an implicit span, and `{"text": "service", "alternatives": ["the
 service"]}` lists other acceptable spans: two units match if any span of one matches any span of the other. Spans
-are compared by offsets when every span has them, otherwise by text, normalised by the scheme's `normalizers`
+are compared by offsets when every span has them, otherwise by text, normalized by the scheme's `normalizers`
 (whitespace collapsed and case folded by default; add `"articles"`, with a word list in `articles=`,
 `"punctuation"` or any function); with text, repeated mentions of the same words in one item become one unit, and
 agreemint warns when that happens.
@@ -497,9 +497,12 @@ sphinx-build -b html docs docs/_build/html
   report for NER and ABSA (and the only score TASD and ASQP evaluation counts), which equals detection F1 times
   label agreement on matched units when each unit has one label; for presence tasks it is detection F1. Only
   `headline=` (`--headline`) changes it, and the convention then comes first among the diagnostics.
-* **Signatures.** Every reported number carries a signature with the preset, the measure, the matching rule,
-  whether spans had offsets (and were anchored), the normaliser, the orientation of relations, the scale and
-  metric, the interval method and the version, in that order, the keys that do not apply left out. Scores became
+* **Signatures.** Every reported number carries a signature with the preset, the size of its universe, a hash of
+  the scheme when it departs from the preset, the measure, whether it was computed on the union of units, the
+  matching rule, whether spans had offsets (and were anchored), the normalizer, the orientation of relations, the
+  scale and metric, the interval method and the version, in that order, the keys that do not apply left out:
+  `am.acsa()` and `am.acsa(categories)`, or `am.tasd()` and `am.tasd().with_(attributes=("category",))`, never
+  share a signature, and kappa over the union of units says so (`units=union`). Scores became
   comparable across machine translation papers once sacreBLEU printed such a string
   ([Post 2018](https://arxiv.org/pdf/1804.08771)); relation extraction papers that compared scores computed under
   different settings overstated their gains ([Taillé et al. 2020](https://arxiv.org/abs/2009.10684v3)), and papers
@@ -549,7 +552,7 @@ sphinx-build -b html docs docs/_build/html
   containment does (`anchoring()` counts the units anchored). LLM spans often contain, or sit inside, the
   annotated ones ([Han et al. 2023](https://arxiv.org/pdf/2305.14450); see also
   [arXiv 2404.11539](https://arxiv.org/pdf/2404.11539)), and one gold span is often not enough
-  ([ZOOM IN-N-OUT](https://arxiv.org/abs/2410.09807)): normalisers and alternative spans cover those cases.
+  ([ZOOM IN-N-OUT](https://arxiv.org/abs/2410.09807)): normalizers and alternative spans cover those cases.
   `Agreement(..., min_overlap=0.5)` requires an intersection over union of at least 0.5 instead of any overlap.
 * **Scales.** For one label per item on a declared interval or ratio scale, the headline is Krippendorff's alpha
   with the interval distance (a - b)² or the ratio distance ((a - b) / (a + b))², which handles any number of
@@ -560,7 +563,7 @@ sphinx-build -b html docs docs/_build/html
   Numeric labels without a declared scale stay nominal, with a hint to declare one.
 * **Direction.** The official SemEval-2010 Task 8 score counts the direction
   ([dos Santos et al. 2015](https://arxiv.org/pdf/1504.06580)), the SemEval-2018 Task 7 scorer ignores it and
-  normalises the order of arguments ([eval.pl](https://www.github.com/Georgetown-IR-Lab/semeval2018-task7/blob/master/eval.pl)),
+  normalizes the order of arguments ([eval.pl](https://www.github.com/Georgetown-IR-Lab/semeval2018-task7/blob/master/eval.pl)),
   and direction makes (b, a, r) a different triple from (a, b, r)
   ([Bassignana and Plank 2022](https://aclanthology.org/2022.acl-srw.7)). agreemint treats it as a setting of the
   scheme and reports it apart: exact-tuple F1 counts a flipped directed relation as a different triple, and

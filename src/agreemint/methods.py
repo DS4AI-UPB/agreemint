@@ -10,7 +10,7 @@ from .version import __version__
 
 __all__ = ["methods_text"]
 
-#: How the methods paragraph says what each built-in normaliser does to span text.
+#: How the methods paragraph says what each built-in normalizer does to span text.
 NORMALIZER_WORDS = {"whitespace": "collapsing spacing", "case": "ignoring case", "punctuation": "removing punctuation",
                     "articles": "removing a leading article"}
 
@@ -42,7 +42,7 @@ def _unit(scheme) -> str:
     return f"Each annotation was split into units identified by {_join(list(scheme.identity))}{label}{attributes}."
 
 
-def _normalised(scheme) -> str:
+def _normalized(scheme) -> str:
     steps = [NORMALIZER_WORDS.get(name, f"applying {name.removeprefix('custom:')}") for name in scheme.normalizer_names]
     return f", after {_join(steps)}" if steps else ""
 
@@ -54,9 +54,9 @@ def _spans(ag) -> str:
     if modes == {"offsets"}:
         compared = "by their character offsets"
     elif modes == {"text"}:
-        compared = "by their text" + _normalised(ag.scheme)
+        compared = "by their text" + _normalized(ag.scheme)
     else:
-        compared = "by offsets where every span had them and by text otherwise" + _normalised(ag.scheme)
+        compared = "by offsets where every span had them and by text otherwise" + _normalized(ag.scheme)
     overlap = ("any overlap" if not ag.min_overlap else
                f"an intersection over union of at least {ag.min_overlap:g}")
     if modes == {"offsets"}:

@@ -5,7 +5,7 @@ The read summary: what was read and how units will be compared.
 `Agreement` compares the units; the command line prints it after reading. It lists the annotators, the items, the
 units per item, the layout of the files, the field mapping (`Scheme.resolve_keys`) and the parts of the signature
 that say how units are matched: the matching rule, whether spans have offsets (and how many were anchored in the item
-text) and the normaliser.
+text) and the normalizer.
 """
 from __future__ import annotations
 
@@ -91,7 +91,7 @@ class ReadSummary:
         if c.get("offsets"):
             parts.append(f"offsets {c['offsets']}")
         if c.get("norm"):
-            parts.append(f"normaliser {c['norm']}")
+            parts.append(f"normalizer {c['norm']}")
         anchored = c.get("anchored")
         if anchored is not None and anchored[1]:
             parts.append(f"{anchored[0]} of {counted(anchored[1], 'unit')} anchored in the item text")

@@ -726,6 +726,38 @@ def test_signatures_are_the_same_for_the_same_inputs_and_change_with_every_optio
     assert sig().endswith("agreemint=9.9.9")                                           # package version
 
 
+def test_signatures_tell_a_universe_apart_and_mark_coefficients_on_the_union_of_units():
+    data = {"A": {1: [("food", "positive")]}, "B": {1: [("food", "positive"), ("price", "negative")]}}
+    categories = ["food", "service", "price", "ambience"]
+    open_set, closed = (am.Agreement(data, s, bootstrap=0).report() for s in (am.acsa(), am.acsa(categories)))
+    assert open_set.signature("cohen_kappa") != closed.signature("cohen_kappa")
+    assert "universe=" not in open_set.signature("cohen_kappa") and "|universe=4|" in closed.signature("cohen_kappa")
+    for key in ("cohen_kappa", "scott_pi", "gwet_ac1", "krippendorff_alpha", "observed_agreement", "macro_f1"):
+        assert "|units=union|" in open_set.signature(key)
+    assert "|units=union|" in open_set.signature("krippendorff_alpha", scope="all")
+    for key in ("exact_f1", "detection_f1", "label_kappa_matched", "label_agreement_matched"):
+        assert "units=" not in open_set.signature(key)
+    labels = am.Agreement({"A": {1: "pos", 2: "neg"}, "B": {1: "pos", 2: "pos"}}, bootstrap=0).report()
+    assert "units=" not in labels.signature("cohen_kappa")                             # one label per item
+
+
+def test_a_scheme_hash_marks_a_scheme_that_departs_from_its_preset():
+    data = {"A": {1: [("pizza", "food", "positive")]}, "B": {1: [("pizza", "food#quality", "positive")]}}
+
+    def sig(scheme, key="exact_f1", source=data):
+        return am.Agreement(source, scheme, bootstrap=0).report().signature(key)
+
+    moved = am.tasd().with_(attributes=("category",))
+    assert "scheme=" not in sig(am.tasd())
+    assert "scheme=" not in sig(am.tasd(span_key="text", normalizers=("whitespace", "case", "articles")))   # norm=
+    assert "|scheme=" in sig(moved) and sig(moved) == sig(am.tasd().with_(attributes=("category",)))
+    assert sig(moved) != sig(am.tasd().with_(case_sensitive=True)) != sig(am.tasd())
+    assert "|scheme=" in sig(am.tuples(["aspect", "category", "polarity"], label="polarity", name="tasd"))
+    labels = {"A": {1: "pos"}, "B": {1: "neg"}}
+    assert "scheme=" not in sig(am.labels(), "gwet_ac1", labels)
+    assert "|scheme=" in sig(am.labels(categories=["pos", "neg", "neu"]), "gwet_ac1", labels)   # q of AC1
+
+
 def test_the_headline_comes_first_in_every_format():
     data = {"A": {0: A_ASTE, 1: []}, "B": {0: B_ASTE, 1: []}, "C": {0: A_ASTE}}
     pd = pytest.importorskip("pandas")
