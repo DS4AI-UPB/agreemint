@@ -64,6 +64,7 @@ def annotate(corpus, *, skip=0.0, miss=0.0, flip=0.0, drift=0.0, determiner=0.0,
 
 def main(outdir="."):
     out = Path(outdir)
+    out.mkdir(parents=True, exist_ok=True)
     corpus = make_corpus()
     data = {
         "lead": annotate(corpus, miss=0.02, flip=0.02, seed=1),

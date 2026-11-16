@@ -6,7 +6,7 @@
 
 Ana-Maria Luisa Mocanu, Ciprian-Octavian Truică, Elena-Simona Apostol
 
-[![Tests](https://github.com/DS4AI-UPB/agreemint/actions/workflows/tests.yml/badge.svg)](https://github.com/DS4AI-UPB/agreemint/actions/workflows/tests.yml)
+[![CI](https://github.com/DS4AI-UPB/agreemint/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DS4AI-UPB/agreemint/actions/workflows/ci.yml)
 [![Python Version](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/DS4AI-UPB/agreemint/blob/main/LICENSE)
 
@@ -603,6 +603,10 @@ on random data, on a sample of real crowd span annotation (TOXICSPANS, CC0; see 
 the docstring examples. The ACSA, ATSA and ASTE metrics, bootstrap intervals included, reproduce those of the ACAT
 annotation tool that agreemint was extracted from, and continuous F1 reproduces the cF1 of the official DimABSA
 evaluation script.
+
+Every pull request and every push to `main` runs these tests in [CI](https://github.com/DS4AI-UPB/agreemint/actions/workflows/ci.yml),
+on Linux and Windows for Python 3.11 to 3.14 and with the oldest dependency versions allowed, together with
+linting, a build and install check of the package, and the documentation build.
 
 ## Contributing
 
