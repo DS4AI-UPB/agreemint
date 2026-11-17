@@ -1,8 +1,7 @@
 agreemint |release|
 ===================
 
-**agreemint** computes inter-annotator agreement for structured annotation: spans, relations and
-tuples such as aspect sentiment triplets, as well as single and multiple labels per item. Each scheme
+**agreemint** computes inter-annotator agreement for structured annotation in Python, as well as single and multiple labels per item. Each scheme
 reports one headline measure, its task's convention unless you declare another, then a short list of
 diagnostics, and every number carries a signature of the settings it was computed with.
 

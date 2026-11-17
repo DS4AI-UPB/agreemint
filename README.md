@@ -2,7 +2,7 @@
 
 <img src="docs/img/logo.svg" width="512" alt="agreemint">
 
-### Inter-Annotator Agreement for Structured Annotation: Spans, Relations, Tuples and ABSA
+### Inter-annotator agreement for structured annotation in Python
 
 Ana-Maria Luisa Mocanu, Ciprian-Octavian Truică, Elena-Simona Apostol
 
@@ -622,14 +622,14 @@ If you use agreemint, please cite it (GitHub's *Cite this repository* button giv
 [`CITATION.cff`](https://github.com/DS4AI-UPB/agreemint/blob/main/CITATION.cff)):
 
 ```bibtex
-@software{mocanu2026agreemint,
-  author  = {Mocanu, Ana-Maria Luisa and
-             Truic{\u{a}}, Ciprian-Octavian and
-             Apostol, Elena-Simona},
-  title   = {agreemint: Inter-Annotator Agreement for Structured Annotation in Python},
-  year    = {2026},
-  version = {0.1.0},
-  url     = {https://github.com/DS4AI-UPB/agreemint}
+@misc{mocanu2026agreemint,
+  author = {Mocanu, Ana-Maria Luisa and
+            Truic{\u{a}}, Ciprian-Octavian and
+            Apostol, Elena-Simona},
+  title  = {agreemint: Inter-Annotator Agreement for Structured Annotation in Python},
+  year   = {2026},
+  note   = {Python package version 0.1.0},
+  url    = {https://github.com/DS4AI-UPB/agreemint}
 }
 ```
 

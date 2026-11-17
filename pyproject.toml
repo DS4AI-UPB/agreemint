@@ -5,8 +5,8 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "agreemint"
 version = "0.1.0"
-description = "Inter-annotator agreement for structured annotation (spans, relations, tuples, ABSA) from any file format, with audit reports and figures."
-readme = "README.md"
+description = "Inter-annotator agreement for structured annotation in Python"
+readme = "README_pypi.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
